@@ -69,6 +69,7 @@ async def async_get_config_entry_diagnostics(
                 "aisstream": _size(coordinator, "_stream"),
                 "aishub": _size(coordinator, "_aishub"),
                 "rejected_non_tankers": _size(coordinator, "_rejected"),
+                "other_local_ships": _size(coordinator, "_others"),
                 "static_ship_database": _size(coordinator, "_static"),
             },
         },
@@ -87,6 +88,7 @@ async def async_get_config_entry_diagnostics(
             "aishub": data.aishub_count,
             "demo": data.demo_count,
             "pending_unclassified": data.pending_count,
+            "other_local_ships": data.other_count,
         },
         "mqtt": {
             "enabled": data.mqtt_enabled,

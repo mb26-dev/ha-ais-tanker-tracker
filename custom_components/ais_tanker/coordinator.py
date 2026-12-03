@@ -89,6 +89,8 @@ from .const import (
     LOAD_STATUS_PARTIAL,
     LOAD_STATUS_UNKNOWN,
     LOGGER,
+    MAX_OTHER_CACHE,
+    MAX_OVERVIEW_OTHER_VESSELS,
     MAX_RAW_CACHE,
     MAX_REJECTED_CACHE,
     MAX_STATIC_CACHE,
@@ -97,8 +99,13 @@ from .const import (
     MIN_TRACKER_WRITE_SECONDS,
     NAV_STATUS_LABELS,
     NAV_STATUS_UNKNOWN,
+    OTHER_CATEGORY_UNKNOWN,
+    OTHER_RANGE_CATEGORIES,
+    OTHER_TYPE_CATEGORIES,
     PUSH_DEBOUNCE_SECONDS,
     REJECTED_TTL_SECONDS,
+    SHIP_MMSI_MAX,
+    SHIP_MMSI_MIN,
     SIGNAL_ZONE_EVENT,
     SMALL_TANKER_LENGTH_M,
     SOURCE_AISHUB,
@@ -193,6 +200,8 @@ class AisTankerData:
     aishub_count: int = 0
     demo_count: int = 0
     pending_count: int = 0
+    other_vessels: list[dict[str, Any]] = field(default_factory=list)
+    other_count: int = 0
     last_aishub_sync: str | None = None
     aishub_status: str = AISHUB_STATUS_DISABLED
     aishub_last_zone: str | None = None
@@ -303,6 +312,23 @@ def tanker_label(shiptype: int | None) -> str:
     if shiptype is None:
         return "Unknown"
     return TANKER_TYPE_LABELS.get(shiptype, "Unknown")
+
+
+def is_ship_mmsi(mmsi: Any) -> bool:
+    """Return True if the MMSI belongs to a ship (not a base station, AtoN, SAR aircraft or SART)."""
+    return isinstance(mmsi, int) and SHIP_MMSI_MIN <= mmsi <= SHIP_MMSI_MAX
+
+
+def other_category(shiptype: int | None) -> tuple[str, str]:
+    """Return (category key, readable label) for a non tanker AIS ship type."""
+    if shiptype is None or shiptype <= 0:
+        return OTHER_CATEGORY_UNKNOWN, "Unknown type"
+    if shiptype in OTHER_TYPE_CATEGORIES:
+        return OTHER_TYPE_CATEGORIES[shiptype]
+    for low, high, key, label in OTHER_RANGE_CATEGORIES:
+        if low <= shiptype <= high:
+            return key, label
+    return OTHER_CATEGORY_UNKNOWN, "Unknown type"
 
 
 def vessel_class(length_m: float | None) -> str:
@@ -808,6 +834,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         self._stream: dict[int, dict[str, Any]] = {}
         self._aishub: dict[int, dict[str, Any]] = {}
         self._rejected: dict[int, float] = {}
+        # Non tanker ships heard by the local SDR (ferries, cargo, boats)
+        self._others: dict[int, dict[str, Any]] = {}
 
         # Persistent static data (ship type, name, dimensions) keyed by MMSI
         self._static: dict[int, dict[str, Any]] = {}
@@ -949,17 +977,25 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             return False
         mmsi, fields = normalized
 
+        shiptype = fields.get("shiptype")
+        local = cache is self._local
+
         if mmsi in self._rejected:
             self._rejected[mmsi] = now
+            if local:
+                return self._ingest_other(mmsi, fields, now)
             return False
 
-        shiptype = fields.get("shiptype")
+        if local and mmsi in self._others and (shiptype is None or not is_tanker_type(shiptype)):
+            return self._ingest_other(mmsi, fields, now)
+
         if shiptype is not None and not is_tanker_type(shiptype):
             was_active = any(
                 self._is_active(mmsi, source[mmsi])
                 for source in (self._local, self._stream)
                 if mmsi in source
             )
+            previous = self._local.get(mmsi)
             self._local.pop(mmsi, None)
             self._stream.pop(mmsi, None)
             self._static.pop(mmsi, None)
@@ -967,7 +1003,12 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             if len(self._rejected) > MAX_REJECTED_CACHE:
                 self._prune_rejected(now, force=True)
             self._schedule_save()
+            if local:
+                return self._ingest_other(mmsi, fields, now, previous=previous) or was_active
             return was_active
+
+        if shiptype is not None and self._others.pop(mmsi, None) is not None:
+            LOGGER.debug("MMSI %s now reports tanker type %s", mmsi, shiptype)
 
         record = cache.get(mmsi)
         if record is None:
@@ -983,6 +1024,31 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             self._remember_static(mmsi, record, now)
         record["last_seen"] = now
         return self._is_active(mmsi, record)
+
+    @callback
+    def _ingest_other(
+        self,
+        mmsi: int,
+        fields: dict[str, Any],
+        now: float,
+        previous: dict[str, Any] | None = None,
+    ) -> bool:
+        """Keep a non tanker ship heard by the local SDR for the optional card layer.
+
+        Returns True if the ship has a position (the snapshot should be pushed).
+        """
+        if not is_ship_mmsi(mmsi):
+            return False
+        record = self._others.get(mmsi)
+        if record is None:
+            if len(self._others) >= MAX_OTHER_CACHE:
+                _, oldest = min((rec.get("last_seen", 0.0), m) for m, rec in self._others.items())
+                self._others.pop(oldest, None)
+            record = dict(previous) if previous else {}
+            self._others[mmsi] = record
+        record.update(fields)
+        record["last_seen"] = now
+        return "lat" in record and "lon" in record
 
     def _effective_shiptype(self, mmsi: int, record: dict[str, Any]) -> int | None:
         """Ship type from the record, falling back to the other sources."""
@@ -1352,6 +1418,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             del self._stream[mmsi]
         for mmsi in [m for m, r in self._aishub.items() if r.get("last_seen", 0.0) < cutoff]:
             del self._aishub[mmsi]
+        for mmsi in [m for m, r in self._others.items() if r.get("last_seen", 0.0) < cutoff]:
+            del self._others[mmsi]
         self._prune_rejected(now)
 
     def _demo_records(self, now: float) -> list[tuple[int, dict[str, Any]]]:
@@ -1437,6 +1505,49 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             "zones": zones_containing(self._zones, lat, lon),
         }
 
+    @staticmethod
+    def _build_other_vessel(
+        mmsi: int,
+        rec: dict[str, Any],
+        home_lat: float | None,
+        home_lon: float | None,
+    ) -> dict[str, Any]:
+        """Compact public dictionary for a non tanker ship from the local SDR."""
+        shiptype: int | None = rec.get("shiptype")
+        category, label = other_category(shiptype)
+        length_sum = int(rec.get("to_bow") or 0) + int(rec.get("to_stern") or 0)
+        lat = float(rec["lat"])
+        lon = float(rec["lon"])
+        distance_km: float | None = None
+        bearing_deg: float | None = None
+        if home_lat is not None and home_lon is not None:
+            distance_km = round(haversine_km(home_lat, home_lon, lat, lon), 2)
+            bearing_deg = round(initial_bearing_deg(home_lat, home_lon, lat, lon), 1)
+        speed: float | None = rec.get("speed")
+        course: float | None = rec.get("course")
+        status: int | None = rec.get("status")
+        last_seen = float(rec.get("last_seen") or time.time())
+        return {
+            "mmsi": mmsi,
+            "name": rec.get("shipname") or f"MMSI {mmsi}",
+            "vessel_type_code": shiptype,
+            "category": category,
+            "category_label": label,
+            "lat": round(lat, 5),
+            "lon": round(lon, 5),
+            "speed_knots": round(speed, 1) if speed is not None else None,
+            "course": round(course, 1) if course is not None else None,
+            "heading": rec.get("heading"),
+            "length_m": length_sum if length_sum > 0 else None,
+            "callsign": rec.get("callsign"),
+            "destination": rec.get("destination"),
+            "nav_status": nav_status_label(status) if status is not None else None,
+            "distance_km": distance_km,
+            "bearing_deg": bearing_deg,
+            "source": SOURCE_LOCAL,
+            "last_seen": dt_util.utc_from_timestamp(last_seen).isoformat(),
+        }
+
     def _build_snapshot(self) -> AisTankerData:
         """Merge all sources into a sorted snapshot."""
         now = time.time()
@@ -1485,6 +1596,32 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
                         mmsi, record, SOURCE_DEMO, home_lat, home_lon
                     )
 
+        others: list[dict[str, Any]] = []
+        for mmsi, record in self._others.items():
+            if mmsi in vessels or "lat" not in record or "lon" not in record:
+                continue
+            others.append(self._build_other_vessel(mmsi, record, home_lat, home_lon))
+        # Ships of the local SDR whose type is not known yet (no static message so far)
+        for mmsi in pending:
+            record = self._local.get(mmsi)
+            if (
+                record is None
+                or mmsi in vessels
+                or mmsi in self._others
+                or not is_ship_mmsi(mmsi)
+                or "lat" not in record
+                or "lon" not in record
+            ):
+                continue
+            others.append(self._build_other_vessel(mmsi, record, home_lat, home_lon))
+        others.sort(
+            key=lambda v: (
+                v["distance_km"] is None,
+                v["distance_km"] if v["distance_km"] is not None else 0.0,
+                v["mmsi"],
+            )
+        )
+
         ordered = sorted(
             vessels.values(),
             key=lambda v: (
@@ -1505,6 +1642,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             aishub_count=sum(1 for v in ordered if v["source"] == SOURCE_AISHUB),
             demo_count=sum(1 for v in ordered if v["source"] == SOURCE_DEMO),
             pending_count=len(pending - set(vessels)),
+            other_vessels=others[:MAX_OVERVIEW_OTHER_VESSELS],
+            other_count=len(others),
             last_aishub_sync=self._aishub_last_sync,
             aishub_status=self._aishub_status,
             aishub_last_zone=self._aishub_last_zone,
