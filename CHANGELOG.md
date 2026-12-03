@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.3.1 - 2026-12-03
+
+- Other vessels are easier to spot: larger icons at every zoom level and a glow in the category colour, so light
+  icons no longer disappear on the satellite map.
+
 ## 1.3.0 - 2026-12-03
 
 - **Other vessels from your own receiver:** ferries, speed boats, cargo ships, fishing boats and yachts heard by the
