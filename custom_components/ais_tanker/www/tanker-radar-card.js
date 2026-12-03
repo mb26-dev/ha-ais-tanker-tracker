@@ -10,7 +10,7 @@
  * (www/leaflet/, unmodified, BSD-2-Clause), no CDN or internet access needed.
  */
 
-const TRC_VERSION = "1.3.0";
+const TRC_VERSION = "1.3.1";
 
 /* Base URL of this module, so the bundled Leaflet is loaded from the same static path */
 const TRC_BASE_URL = (() => {
@@ -555,7 +555,7 @@ const TRC_STYLE = `
   button.chip.gold.active { background: rgba(255, 215, 0, 0.16); border-color: #ffd700; color: #ffe680; }
   button.chip.others.active { background: rgba(244, 114, 182, 0.16); border-color: #f472b6; color: #ffd6ec; }
   .pill.others b { color: #f472b6; }
-  .other-ship { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7)); }
+  .other-ship { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 5px var(--oc, #fff)); }
   .other-ship svg { transition: transform 0.6s ease; }
   .trc-popup .leaflet-popup-content-wrapper { background: rgba(10, 22, 38, 0.95); color: #e2e8f0; border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 10px; }
   .trc-popup .leaflet-popup-tip { background: rgba(10, 22, 38, 0.95); }
@@ -1388,7 +1388,7 @@ class TankerRadarCard extends HTMLElement {
       return;
     }
     const z = this._map.getZoom();
-    const size = z >= 12 ? 34 : z >= 10 ? 28 : z >= 8 ? 24 : 18;
+    const size = z >= 12 ? 36 : z >= 10 ? 32 : z >= 8 ? 28 : 24;
     const keep = new Set();
     this._others.forEach((o) => {
       keep.add(o.mmsi);
@@ -1434,7 +1434,7 @@ class TankerRadarCard extends HTMLElement {
   _otherIcon(o, size) {
     return this._L.divIcon({
       className: "tr-icon",
-      html: `<div class="other-ship">${trcOtherSvg(o, size)}</div>`,
+      html: `<div class="other-ship" style="--oc:${(TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown).color}">${trcOtherSvg(o, size)}</div>`,
       iconSize: [size, size],
       iconAnchor: [size / 2, size / 2],
     });
