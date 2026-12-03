@@ -10,7 +10,7 @@
  * (www/leaflet/, unmodified, BSD-2-Clause), no CDN or internet access needed.
  */
 
-const TRC_VERSION = "1.2.6";
+const TRC_VERSION = "1.3.0";
 
 /* Base URL of this module, so the bundled Leaflet is loaded from the same static path */
 const TRC_BASE_URL = (() => {
@@ -36,7 +36,23 @@ const TRC_DEFAULTS = {
   show_vessel_list: true,
   auto_fit: true,
   privacy_mode: false,
+  show_other_vessels: false,
 };
+
+/* Other (non tanker) ships heard by the local SDR, colour per category */
+const TRC_OTHER_CATS = {
+  passenger: { label: "Ferry / Passenger", color: "#f472b6" },
+  high_speed: { label: "High speed craft", color: "#c084fc" },
+  cargo: { label: "Cargo", color: "#fb923c" },
+  fishing: { label: "Fishing", color: "#34d399" },
+  leisure: { label: "Sailing / Pleasure", color: "#f8fafc" },
+  service: { label: "Tug / Pilot / Service", color: "#f97316" },
+  military: { label: "Military", color: "#94a3b8" },
+  other: { label: "Other type", color: "#93c5fd" },
+  unknown: { label: "Unknown type", color: "#cbd5e1" },
+};
+const TRC_OTHER_NUMERIC = ["lat", "lon", "speed_knots", "course", "heading", "length_m", "distance_km", "bearing_deg", "vessel_type_code"];
+const TRC_STORE_OTHERS = "tanker-radar-card.show-others";
 
 const TRC_FALLBACK_CENTER = [1.26, 103.83];
 
@@ -217,6 +233,30 @@ function trcRotation(v) {
   const cog = trcNum(v.course);
   if (cog !== null && cog >= 0 && cog < 360) return cog;
   return 0;
+}
+
+function trcOther(o) {
+  if (!o || o.mmsi === undefined || o.mmsi === null) return null;
+  const mmsi = String(o.mmsi).replace(/\D/g, "");
+  if (!mmsi) return null;
+  const out = { ...o, mmsi: Number(mmsi) };
+  for (const k of TRC_OTHER_NUMERIC) if (k in out) out[k] = trcNum(out[k]);
+  if (out.lat === null || out.lon === null) return null;
+  out.category = Object.prototype.hasOwnProperty.call(TRC_OTHER_CATS, out.category) ? out.category : "unknown";
+  return out;
+}
+
+function trcOtherSvg(o, size) {
+  const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
+  const moving = (trcNum(o.speed_knots) || 0) > 0.5;
+  const rot = moving || trcNum(o.heading) !== null ? trcRotation(o) : 0;
+  const hull = moving || trcNum(o.heading) !== null
+    ? "M12 2 C15.5 6 17 10 17 15 L17 21 C17 22.2 16 23 14.8 23 L9.2 23 C8 23 7 22.2 7 21 L7 15 C7 10 8.5 6 12 2 Z"
+    : "M12 6 A6 6 0 1 1 11.99 6 Z";
+  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="transform:rotate(${rot}deg)">
+    <path d="${hull}" fill="${cat.color}" fill-opacity="0.92" stroke="#0a1626" stroke-width="1.4" stroke-linejoin="round"/>
+    <circle cx="12" cy="15" r="1.6" fill="#0a1626" fill-opacity="0.55"/>
+  </svg>`;
 }
 
 function trcFlag(mmsi) {
@@ -484,6 +524,19 @@ const TRC_STYLE = `
   button.chip:hover { border-color: rgba(34, 211, 238, 0.7); color: #fff; }
   button.chip.active { background: rgba(34, 211, 238, 0.2); border-color: #22d3ee; color: #e0fbff; font-weight: 700; }
   button.chip.gold.active { background: rgba(255, 215, 0, 0.16); border-color: #ffd700; color: #ffe680; }
+  button.chip.others.active { background: rgba(244, 114, 182, 0.16); border-color: #f472b6; color: #ffd6ec; }
+  .pill.others b { color: #f472b6; }
+  .other-ship { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7)); }
+  .other-ship svg { transition: transform 0.6s ease; }
+  .trc-popup .leaflet-popup-content-wrapper { background: rgba(10, 22, 38, 0.95); color: #e2e8f0; border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 10px; }
+  .trc-popup .leaflet-popup-tip { background: rgba(10, 22, 38, 0.95); }
+  .trc-popup .leaflet-popup-content { margin: 10px 12px; font: 12px/1.4 system-ui, sans-serif; }
+  .op-name { font-weight: 700; font-size: 13px; color: #fff; }
+  .op-cat { font-weight: 600; margin-bottom: 6px; }
+  .op table { border-collapse: collapse; width: 100%; }
+  .op td { padding: 1px 0; vertical-align: top; }
+  .op td:first-child { color: #94a3b8; padding-right: 10px; white-space: nowrap; }
+  .op-src { margin-top: 6px; font-size: 10px; letter-spacing: 0.08em; color: #22d3ee; }
   .layers {
     position: absolute; right: 10px; top: calc(var(--trc-hud-h, 90px) + 18px); z-index: 790;
     border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 4px;
@@ -643,6 +696,11 @@ class TankerRadarCard extends HTMLElement {
     this._ringLayer = null;
     this._homeMarker = null;
     this._markers = new Map();
+    this._otherLayer = null;
+    this._otherMarkers = new Map();
+    this._others = [];
+    this._otherCount = 0;
+    this._showOthers = null;
     this._vessels = [];
     this._byMmsi = new Map();
     this._filter = "all";
@@ -677,6 +735,15 @@ class TankerRadarCard extends HTMLElement {
     this._config = merged;
     this._privacy = merged.privacy_mode === true;
     this._showRings = merged.show_range_rings !== false && !this._privacy;
+    if (this._showOthers === null) {
+      let stored = null;
+      try {
+        stored = window.localStorage.getItem(TRC_STORE_OTHERS);
+      } catch (err) {
+        stored = null;
+      }
+      this._showOthers = stored === "1" ? true : stored === "0" ? false : merged.show_other_vessels === true;
+    }
     if (!this._built || layerChanged) {
       this._layerKey = ["satellite", "bathymetry", "dark"].includes(merged.default_layer) ? merged.default_layer : "satellite";
     }
@@ -785,7 +852,8 @@ class TankerRadarCard extends HTMLElement {
       <button class="chip" data-filter="all">All</button>
       <button class="chip" data-filter="laden">Laden Only</button>
       <button class="chip" data-filter="local">Local RF Only</button>
-      <button class="chip gold" data-toggle="rings">Show Radar Rings</button>`;
+      <button class="chip gold" data-toggle="rings">Show Radar Rings</button>
+      <button class="chip others" data-toggle="others" title="Ferries, cargo ships, fishing boats and yachts heard by your own SDR">Other Vessels</button>`;
 
     this._el.regions.addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-region]");
@@ -800,6 +868,16 @@ class TankerRadarCard extends HTMLElement {
       } else if (btn.dataset.toggle === "rings") {
         this._showRings = !this._showRings;
         this._updateRings();
+        this._updateButtons();
+      } else if (btn.dataset.toggle === "others") {
+        this._showOthers = !this._showOthers;
+        try {
+          window.localStorage.setItem(TRC_STORE_OTHERS, this._showOthers ? "1" : "0");
+        } catch (err) {
+          /* storage unavailable: the toggle still works for this view */
+        }
+        this._renderOthers(true);
+        if (this._stateObj) this._renderHud(this._stateObj, this._stateObj.attributes || {});
         this._updateButtons();
       }
     });
@@ -945,6 +1023,7 @@ class TankerRadarCard extends HTMLElement {
     this._setLayer(this._layerKey);
 
     this._ringLayer = L.layerGroup().addTo(this._map);
+    this._otherLayer = L.layerGroup().addTo(this._map);
     this._shipLayer = L.layerGroup().addTo(this._map);
     if (!this._privacy) {
       this._homeMarker = L.marker(home, {
@@ -959,6 +1038,7 @@ class TankerRadarCard extends HTMLElement {
     this._map.on("zoomend", () => {
       this._el.wrap.classList.toggle("lowzoom", this._map.getZoom() < 8.5);
       this._renderMarkers(true);
+      this._renderOthers(true);
     });
     this._el.wrap.classList.toggle("lowzoom", this._map.getZoom() < 8.5);
     this._map.on("click", () => {
@@ -1037,6 +1117,11 @@ class TankerRadarCard extends HTMLElement {
     });
     const rings = this._el.filters.querySelector("[data-toggle='rings']");
     if (rings) rings.classList.toggle("active", this._showRings);
+    const others = this._el.filters.querySelector("[data-toggle='others']");
+    if (others) {
+      others.classList.toggle("active", this._showOthers === true);
+      others.textContent = `Other Vessels (${this._otherCount})`;
+    }
     this._el.layers.querySelectorAll("[data-layer]").forEach((b) => {
       b.classList.toggle("active", b.dataset.layer === this._layerKey);
     });
@@ -1111,9 +1196,14 @@ class TankerRadarCard extends HTMLElement {
     const attrs = st.attributes || {};
     this._vessels = Array.isArray(attrs.vessels) ? attrs.vessels.map(trcVessel).filter(Boolean) : [];
     this._byMmsi = new Map(this._vessels.map((v) => [v.mmsi, v]));
+    this._others = Array.isArray(attrs.other_vessels)
+      ? attrs.other_vessels.map(trcOther).filter((o) => o && !this._byMmsi.has(o.mmsi))
+      : [];
+    this._otherCount = trcNum(attrs.other_vessels_count) ?? this._others.length;
 
     this._renderHud(st, attrs);
     this._renderMarkers(false);
+    this._renderOthers(false);
     this._renderList();
     this._updateButtons();
     this._renderInspector(false);
@@ -1163,7 +1253,9 @@ class TankerRadarCard extends HTMLElement {
       <span class="pill rf"><b>${local}</b><span>Local SDR</span></span>
       <span class="pill"><b>${global}</b><span>Global Net</span></span>
       <span class="pill laden"><b>${laden}</b><span>Laden</span></span>
-      <span class="pill ballast"><b>${ballast}</b><span>Ballast</span></span>`;
+      <span class="pill ballast"><b>${ballast}</b><span>Ballast</span></span>${
+        this._showOthers ? `<span class="pill others"><b>${this._otherCount}</b><span>Other Ships</span></span>` : ""
+      }`;
 
     const feed = (label, cls, title) => `<span class="feed ${cls}" title="${trcEsc(title)}"><b></b>${label}</span>`;
     const mqttLast = attrs.mqtt_last_message ? Date.parse(attrs.mqtt_last_message) : NaN;
@@ -1254,6 +1346,93 @@ class TankerRadarCard extends HTMLElement {
         this._markers.delete(mmsi);
       }
     }
+  }
+
+  _renderOthers(force) {
+    if (!this._map || !this._L || !this._otherLayer) return;
+    const L = this._L;
+    if (!this._showOthers) {
+      if (this._otherMarkers.size) {
+        this._otherLayer.clearLayers();
+        this._otherMarkers.clear();
+      }
+      return;
+    }
+    const z = this._map.getZoom();
+    const size = z >= 12 ? 26 : z >= 10 ? 22 : z >= 8 ? 18 : 14;
+    const keep = new Set();
+    this._others.forEach((o) => {
+      keep.add(o.mmsi);
+      const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
+      const tip = `${trcEsc(o.name)} ${TRC_DOT} ${trcEsc(o.category_label || cat.label)}${
+        trcNum(o.speed_knots) !== null ? ` ${TRC_DOT} ${trcFmt(o.speed_knots, 1, "kn")}` : ""
+      }`;
+      const key = [Math.round(trcRotation(o)), Math.round((trcNum(o.speed_knots) || 0) * 2), o.category, size].join("|");
+      let entry = this._otherMarkers.get(o.mmsi);
+      if (!entry) {
+        const marker = L.marker([o.lat, o.lon], {
+          icon: this._otherIcon(o, size),
+          riseOnHover: true,
+          keyboard: false,
+          zIndexOffset: -200,
+        });
+        marker.bindTooltip(tip, { direction: "top", offset: [0, -size / 2], className: "trc-tip" });
+        marker.bindPopup(() => this._otherPopup(o.mmsi), { className: "trc-popup", maxWidth: 260 });
+        marker.addTo(this._otherLayer);
+        entry = { marker, key, tip };
+        this._otherMarkers.set(o.mmsi, entry);
+      } else {
+        const ll = entry.marker.getLatLng();
+        if (ll.lat !== o.lat || ll.lng !== o.lon) entry.marker.setLatLng([o.lat, o.lon]);
+        if (force || entry.key !== key) {
+          entry.marker.setIcon(this._otherIcon(o, size));
+          entry.key = key;
+        }
+        if (entry.tip !== tip) {
+          entry.marker.setTooltipContent(tip);
+          entry.tip = tip;
+        }
+      }
+    });
+    for (const [mmsi, entry] of this._otherMarkers) {
+      if (!keep.has(mmsi)) {
+        this._otherLayer.removeLayer(entry.marker);
+        this._otherMarkers.delete(mmsi);
+      }
+    }
+  }
+
+  _otherIcon(o, size) {
+    return this._L.divIcon({
+      className: "tr-icon",
+      html: `<div class="other-ship">${trcOtherSvg(o, size)}</div>`,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+    });
+  }
+
+  _otherPopup(mmsi) {
+    const o = this._others.find((x) => x.mmsi === mmsi);
+    if (!o) return "<div class=\"op\">No longer received</div>";
+    const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
+    const dist = trcNum(o.distance_km);
+    const row = (k, val) => (val === null || val === undefined || val === "" ? "" : `<tr><td>${k}</td><td>${val}</td></tr>`);
+    return `<div class="op">
+      <div class="op-name">${trcEsc(o.name)}</div>
+      <div class="op-cat" style="color:${cat.color}">${trcEsc(o.category_label || cat.label)}</div>
+      <table>
+        ${row("MMSI", o.mmsi)}
+        ${row("Flag", trcEsc(trcFlag(o.mmsi)))}
+        ${row("Speed", trcNum(o.speed_knots) !== null ? trcFmt(o.speed_knots, 1, "kn") : null)}
+        ${row("Course", trcNum(o.course) !== null ? `${Math.round(o.course)}${TRC_DEG}` : null)}
+        ${row("Length", trcNum(o.length_m) !== null ? `${o.length_m} m` : null)}
+        ${row("Destination", o.destination ? trcEsc(o.destination) : null)}
+        ${row("Status", o.nav_status ? trcEsc(o.nav_status) : null)}
+        ${this._privacy ? "" : row("Distance", dist !== null ? `${dist.toFixed(1)} km ${trcEsc(trcCompassPoint(o.bearing_deg))}` : null)}
+        ${row("Heard", trcEsc(trcRelTime(o.last_seen)))}
+      </table>
+      <div class="op-src">LIVE RF ${TRC_DOT} own receiver</div>
+    </div>`;
   }
 
   _shipIcon(v, size, selected) {
@@ -1482,6 +1661,7 @@ const TRC_EDITOR_SCHEMA = [
   { name: "show_vessel_list", selector: { boolean: {} } },
   { name: "auto_fit", selector: { boolean: {} } },
   { name: "privacy_mode", selector: { boolean: {} } },
+  { name: "show_other_vessels", selector: { boolean: {} } },
 ];
 
 const TRC_EDITOR_LABELS = {
@@ -1494,6 +1674,7 @@ const TRC_EDITOR_LABELS = {
   show_vessel_list: "Show vessel list",
   auto_fit: "Auto fit to tankers when none are near home",
   privacy_mode: "Privacy mode (hide home marker, rings, distance and bearing)",
+  show_other_vessels: "Show other vessels (ferries, cargo, boats from your own SDR) by default",
 };
 
 class TankerRadarCardEditor extends HTMLElement {
