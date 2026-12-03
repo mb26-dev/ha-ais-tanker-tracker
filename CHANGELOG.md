@@ -1,5 +1,20 @@
 # Changelog
 
+## 1.3.0 - 2026-12-03
+
+- **Other vessels from your own receiver:** ferries, speed boats, cargo ships, fishing boats and yachts heard by the
+  local SDR are now kept as well and can be shown on the radar card with the new **Other Vessels** button. Each
+  category has its own colour, a click opens name, flag, speed, course, length, destination and last heard time.
+  Only the local SDR is used, never aisstream.io or AISHub, so the amount of data stays small.
+- New top-view vessel artwork for the other ships: ferry, high speed craft, cargo, fishing boat, sailing yacht,
+  motor yacht, tug / pilot, military and unknown, tinted in the category colour.
+- Ships whose type is not known yet (no static message received) are shown as "Unknown type" until the type arrives.
+  If such a ship turns out to be a tanker, it moves to the tanker view automatically.
+- Base stations and aids to navigation are filtered out.
+- New overview sensor attributes `other_vessels` (up to 200) and `other_vessels_count`, both excluded from the recorder.
+- New card option `show_other_vessels` (default off); the button choice is remembered per browser.
+- Diagnostics show the number of other ships.
+
 ## 1.2.6 - 2026-11-27
 
 - **Safe rendering:** Vessel data from radio broadcasts and public AIS feeds is cleaned before the card renders it: the MMSI is reduced to digits, all numeric fields are forced to numbers, unknown source labels are escaped.
