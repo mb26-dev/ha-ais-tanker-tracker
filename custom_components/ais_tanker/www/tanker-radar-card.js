@@ -246,17 +246,46 @@ function trcOther(o) {
   return out;
 }
 
+/* Vessel artwork, 64x64 top view with the bow pointing north; __C__ is the category colour */
+const TRC_OTHER_ICONS = {
+  ferry: "<path d=\"M32 7 C40.5 7 45 12 45 19 L45 51 C45 55.5 42.5 57.5 39 57.5 L25 57.5 C21.5 57.5 19 55.5 19 51 L19 19 C19 12 23.5 7 32 7 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"22.5\" y=\"13.5\" width=\"19\" height=\"39\" rx=\"3.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><rect x=\"26\" y=\"20\" width=\"12\" height=\"27\" rx=\"2\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><path d=\"M25.5 16.5 Q32 14.8 38.5 16.5\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><line x1=\"24.2\" y1=\"22\" x2=\"24.2\" y2=\"46\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-dasharray=\"3 2.5\" stroke-linecap=\"round\"/><line x1=\"39.8\" y1=\"22\" x2=\"39.8\" y2=\"46\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-dasharray=\"3 2.5\" stroke-linecap=\"round\"/>",
+  high_speed: "<path d=\"M22.5 6 L26 17.5 Q32 14.5 38 17.5 L41.5 6 L44 19 L44 58 L39 58 L39 51.5 Q32 50 25 51.5 L25 58 L20 58 L20 19 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"25.5\" y1=\"18\" x2=\"25.5\" y2=\"51\" stroke=\"#111827\" stroke-width=\"1.4\" stroke-linecap=\"round\"/><line x1=\"38.5\" y1=\"18\" x2=\"38.5\" y2=\"51\" stroke=\"#111827\" stroke-width=\"1.4\" stroke-linecap=\"round\"/><path d=\"M32 18.5 C35.5 18.5 37.5 21.5 37.5 25.5 L37.5 36 L26.5 36 L26.5 25.5 C26.5 21.5 28.5 18.5 32 18.5 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-linejoin=\"round\"/><path d=\"M28 23 Q32 20.8 36 23\" fill=\"none\" stroke=\"#111827\" stroke-width=\"1.9\" stroke-linecap=\"round\"/>",
+  cargo: "<path d=\"M32 6 C36.5 11 40 16.5 40 22 L40 49 C40 54 38 57.5 35.5 58 L28.5 58 C26 57.5 24 54 24 49 L24 22 C24 16.5 27.5 11 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"26.2\" y=\"18.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"18.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"26.2\" y=\"27.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"27.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"26.2\" y=\"36.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"36.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"25.5\" y=\"45.5\" width=\"13\" height=\"7.5\" rx=\"1.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"27\" y1=\"47.8\" x2=\"37\" y2=\"47.8\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>",
+  fishing: "<line x1=\"23\" y1=\"33\" x2=\"10\" y2=\"46\" stroke=\"#111827\" stroke-width=\"3.4\" stroke-linecap=\"round\"/><line x1=\"23\" y1=\"33\" x2=\"10\" y2=\"46\" stroke=\"#FFFFFF\" stroke-width=\"1.2\" stroke-linecap=\"round\"/><line x1=\"41\" y1=\"33\" x2=\"54\" y2=\"46\" stroke=\"#111827\" stroke-width=\"3.4\" stroke-linecap=\"round\"/><line x1=\"41\" y1=\"33\" x2=\"54\" y2=\"46\" stroke=\"#FFFFFF\" stroke-width=\"1.2\" stroke-linecap=\"round\"/><path d=\"M32 9 C38 13.5 42.5 19.5 42.5 26.5 L42.5 49 C42.5 53 40 55 37 55 L27 55 C24 55 21.5 53 21.5 49 L21.5 26.5 C21.5 19.5 26 13.5 32 9 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"25.5\" y=\"18.5\" width=\"13\" height=\"12.5\" rx=\"2.2\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"27.5\" y1=\"21\" x2=\"36.5\" y2=\"21\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/><path d=\"M24.5 51 L26.5 42 L37.5 42 L39.5 51\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  sailing: "<path d=\"M32 6 C36.5 13 39.5 22 39.5 33 C39.5 43.5 37.5 52.5 35 58 L29 58 C26.5 52.5 24.5 43.5 24.5 33 C24.5 22 27.5 13 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><path d=\"M32 10 L23.5 23 L32 25 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-linejoin=\"round\"/><path d=\"M32 25.5 L47.5 43.5 L32 49.5 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.9\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"25.5\" x2=\"32\" y2=\"50.5\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"25.5\" r=\"2.2\" fill=\"#111827\"/>",
+  motor_yacht: "<path d=\"M32 6 C37 12.5 41 20.5 41 29.5 L41 51 C41 55.5 37.5 58 32 58 C26.5 58 23 55.5 23 51 L23 29.5 C23 20.5 27 12.5 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"11\" x2=\"32\" y2=\"19\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><rect x=\"25.5\" y=\"20\" width=\"13\" height=\"27\" rx=\"6.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><path d=\"M27.2 25 Q32 21.8 36.8 25\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><rect x=\"28.2\" y=\"29\" width=\"7.6\" height=\"14.5\" rx=\"3.8\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>",
+  service: "<path d=\"M32 9 C41.5 9 47.5 14.5 47.5 24 L47.5 44 C47.5 51.5 42 55.5 32 55.5 C22 55.5 16.5 51.5 16.5 44 L16.5 24 C16.5 14.5 22.5 9 32 9 Z\" fill=\"none\" stroke=\"#111827\" stroke-width=\"3.6\" stroke-dasharray=\"6.5 3.5\" stroke-linecap=\"round\"/><path d=\"M32 10.5 C40.5 10.5 46 15.5 46 24 L46 44 C46 50.5 41 54 32 54 C23 54 18 50.5 18 44 L18 24 C18 15.5 23.5 10.5 32 10.5 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"24.5\" y=\"18\" width=\"15\" height=\"15\" rx=\"3\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><path d=\"M26.5 21 Q32 19 37.5 21\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"43\" r=\"3\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\"/>",
+  military: "<polygon points=\"32,6 40,21 40,51 38,58 26,58 24,51 24,21\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"11.5\" x2=\"32\" y2=\"18\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><polygon points=\"29,18 35,18 36,22.5 28,22.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><polygon points=\"27,25.5 37,25.5 38,44 26,44\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"28\" y1=\"28.5\" x2=\"36\" y2=\"28.5\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/><rect x=\"27.5\" y=\"47\" width=\"9\" height=\"7.5\" fill=\"none\" stroke=\"#111827\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>",
+  unknown: "<polygon points=\"32,6 46,48 32,40 18,48\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/>",
+};
+
+function trcOtherIconKey(o) {
+  switch (o.category) {
+    case "passenger":
+      return "ferry";
+    case "high_speed":
+      return "high_speed";
+    case "cargo":
+      return "cargo";
+    case "fishing":
+      return "fishing";
+    case "leisure":
+      return trcNum(o.vessel_type_code) === 36 ? "sailing" : "motor_yacht";
+    case "service":
+      return "service";
+    case "military":
+      return "military";
+    default:
+      return "unknown";
+  }
+}
+
 function trcOtherSvg(o, size) {
   const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
   const moving = (trcNum(o.speed_knots) || 0) > 0.5;
   const rot = moving || trcNum(o.heading) !== null ? trcRotation(o) : 0;
-  const hull = moving || trcNum(o.heading) !== null
-    ? "M12 2 C15.5 6 17 10 17 15 L17 21 C17 22.2 16 23 14.8 23 L9.2 23 C8 23 7 22.2 7 21 L7 15 C7 10 8.5 6 12 2 Z"
-    : "M12 6 A6 6 0 1 1 11.99 6 Z";
-  return `<svg viewBox="0 0 24 24" width="${size}" height="${size}" style="transform:rotate(${rot}deg)">
-    <path d="${hull}" fill="${cat.color}" fill-opacity="0.92" stroke="#0a1626" stroke-width="1.4" stroke-linejoin="round"/>
-    <circle cx="12" cy="15" r="1.6" fill="#0a1626" fill-opacity="0.55"/>
-  </svg>`;
+  const art = TRC_OTHER_ICONS[trcOtherIconKey(o)].split("__C__").join(cat.color);
+  return `<svg viewBox="0 0 64 64" width="${size}" height="${size}" style="transform:rotate(${rot}deg)">${art}</svg>`;
 }
 
 function trcFlag(mmsi) {
@@ -1359,7 +1388,7 @@ class TankerRadarCard extends HTMLElement {
       return;
     }
     const z = this._map.getZoom();
-    const size = z >= 12 ? 26 : z >= 10 ? 22 : z >= 8 ? 18 : 14;
+    const size = z >= 12 ? 34 : z >= 10 ? 28 : z >= 8 ? 24 : 18;
     const keep = new Set();
     this._others.forEach((o) => {
       keep.add(o.mmsi);
