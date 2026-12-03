@@ -10,8 +10,10 @@ import pytest
 from custom_components.ais_tanker.const import SOURCE_AISHUB, SOURCE_AISSTREAM, SOURCE_LOCAL
 from custom_components.ais_tanker.coordinator import (
     AisTankerCoordinator,
+    is_ship_mmsi,
     is_tanker_type,
     normalize_aishub_record,
+    other_category,
     tanker_label,
 )
 from homeassistant.core import HomeAssistant
@@ -37,6 +39,37 @@ def test_tanker_label() -> None:
     assert tanker_label(89) == "Tanker (No Additional Info)"
     assert tanker_label(None) == "Unknown"
     assert tanker_label(70) == "Unknown"
+
+
+@pytest.mark.parametrize(
+    ("shiptype", "expected"),
+    [
+        (60, ("passenger", "Passenger / ferry")),
+        (69, ("passenger", "Passenger / ferry")),
+        (40, ("high_speed", "High speed craft")),
+        (70, ("cargo", "Cargo")),
+        (30, ("fishing", "Fishing")),
+        (36, ("leisure", "Sailing")),
+        (37, ("leisure", "Pleasure craft")),
+        (52, ("service", "Tug")),
+        (35, ("military", "Military ops")),
+        (95, ("other", "Other type")),
+        (0, ("unknown", "Unknown type")),
+        (None, ("unknown", "Unknown type")),
+    ],
+)
+def test_other_category(shiptype: int | None, expected: tuple[str, str]) -> None:
+    """Non tanker ship types map to the card's categories."""
+    assert other_category(shiptype) == expected
+
+
+@pytest.mark.parametrize(
+    ("mmsi", "expected"),
+    [(503024420, True), (211000001, True), (5671041, False), (2579999, False), (992351000, False), (111232506, False)],
+)
+def test_is_ship_mmsi(mmsi: int, expected: bool) -> None:
+    """Base stations, AtoN and SAR aircraft are no ships."""
+    assert is_ship_mmsi(mmsi) is expected
 
 
 def test_aishub_non_tanker_is_dropped() -> None:
@@ -75,16 +108,80 @@ async def test_tanker_from_local_sdr(
 async def test_non_tanker_is_rejected(
     hass: HomeAssistant, make_coordinator: Callable[..., AisTankerCoordinator]
 ) -> None:
-    """Cargo ships are rejected and later messages of them are ignored."""
+    """Cargo ships are no tankers; the local SDR keeps them only as other ships."""
     coordinator = make_coordinator()
     now = time.time()
     mmsi = 211000001
 
     assert coordinator._ingest(coordinator._local, static_message(mmsi, shiptype=70), now) is False
     assert mmsi in coordinator._rejected
-    assert coordinator._ingest(coordinator._local, position_message(mmsi, 1.2, 103.8), now) is False
+    assert coordinator._ingest(coordinator._local, position_message(mmsi, 1.2, 103.8), now) is True
     assert mmsi not in coordinator._local
-    assert coordinator._build_snapshot().vessels == []
+    data = coordinator._build_snapshot()
+    assert data.vessels == []
+    assert [other["mmsi"] for other in data.other_vessels] == [mmsi]
+    other = data.other_vessels[0]
+    assert other["category"] == "cargo"
+    assert other["category_label"] == "Cargo"
+    assert other["name"] == f"TEST {mmsi}"
+    assert other["source"] == SOURCE_LOCAL
+    assert data.other_count == 1
+
+
+async def test_non_tanker_from_aisstream_is_not_kept(
+    hass: HomeAssistant, make_coordinator: Callable[..., AisTankerCoordinator]
+) -> None:
+    """Other ships are only kept from the local SDR, never from the global feeds."""
+    coordinator = make_coordinator()
+    now = time.time()
+    mmsi = 211000002
+
+    coordinator._ingest(coordinator._stream, static_message(mmsi, shiptype=60), now)
+    assert coordinator._ingest(coordinator._stream, position_message(mmsi, 1.2, 103.8), now) is False
+    data = coordinator._build_snapshot()
+    assert data.vessels == []
+    assert data.other_vessels == []
+
+
+async def test_base_station_is_no_other_ship(
+    hass: HomeAssistant, make_coordinator: Callable[..., AisTankerCoordinator]
+) -> None:
+    """Base stations (MMSI 00MIDxxxx) never show up as ships."""
+    coordinator = make_coordinator()
+    now = time.time()
+    coordinator._ingest(coordinator._local, position_message(5671041, 8.05, 98.9, type=4), now)
+    assert coordinator._build_snapshot().other_vessels == []
+
+
+async def test_unclassified_local_ship_is_other(
+    hass: HomeAssistant, make_coordinator: Callable[..., AisTankerCoordinator]
+) -> None:
+    """A local ship without static data yet is shown as other ship of unknown type."""
+    coordinator = make_coordinator()
+    mmsi = 503024420
+    coordinator._ingest(coordinator._local, position_message(mmsi, 8.0, 98.9, type=18), time.time())
+
+    data = coordinator._build_snapshot()
+    assert data.vessels == []
+    assert data.pending_count == 1
+    assert [other["mmsi"] for other in data.other_vessels] == [mmsi]
+    assert data.other_vessels[0]["category"] == "unknown"
+
+
+async def test_other_ship_turning_out_to_be_tanker(
+    hass: HomeAssistant, make_coordinator: Callable[..., AisTankerCoordinator]
+) -> None:
+    """A ship that later reports a tanker type leaves the other list."""
+    coordinator = make_coordinator()
+    now = time.time()
+    mmsi = 563000009
+    coordinator._ingest(coordinator._local, position_message(mmsi, 1.2, 103.8), now)
+    assert [o["mmsi"] for o in coordinator._build_snapshot().other_vessels] == [mmsi]
+
+    coordinator._ingest(coordinator._local, static_message(mmsi), now)
+    data = coordinator._build_snapshot()
+    assert mmsi in data.by_mmsi
+    assert data.other_vessels == []
 
 
 async def test_unclassified_vessel_is_pending(

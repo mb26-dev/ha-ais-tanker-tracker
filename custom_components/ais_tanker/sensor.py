@@ -82,6 +82,8 @@ class AisTankerOverviewSensor(AisTankerBaseSensor):
     _unrecorded_attributes = frozenset(
         {
             "vessels",
+            "other_vessels",
+            "other_vessels_count",
             "mqtt_messages_total",
             "mqtt_last_message",
             "aisstream_messages_total",
@@ -119,6 +121,9 @@ class AisTankerOverviewSensor(AisTankerBaseSensor):
             "vessels_total": total,
             "vessels_truncated": total > MAX_OVERVIEW_VESSELS,
             "vessels": data.vessels[:MAX_OVERVIEW_VESSELS],
+            # Non tanker ships heard by the local SDR, for the card's optional layer
+            "other_vessels_count": data.other_count,
+            "other_vessels": data.other_vessels,
         }
         self._attr_extra_state_attributes = attributes
 

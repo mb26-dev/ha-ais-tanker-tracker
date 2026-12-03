@@ -10,7 +10,7 @@
  * (www/leaflet/, unmodified, BSD-2-Clause), no CDN or internet access needed.
  */
 
-const TRC_VERSION = "1.2.6";
+const TRC_VERSION = "1.3.0";
 
 /* Base URL of this module, so the bundled Leaflet is loaded from the same static path */
 const TRC_BASE_URL = (() => {
@@ -36,7 +36,23 @@ const TRC_DEFAULTS = {
   show_vessel_list: true,
   auto_fit: true,
   privacy_mode: false,
+  show_other_vessels: false,
 };
+
+/* Other (non tanker) ships heard by the local SDR, colour per category */
+const TRC_OTHER_CATS = {
+  passenger: { label: "Ferry / Passenger", color: "#f472b6" },
+  high_speed: { label: "High speed craft", color: "#c084fc" },
+  cargo: { label: "Cargo", color: "#fb923c" },
+  fishing: { label: "Fishing", color: "#34d399" },
+  leisure: { label: "Sailing / Pleasure", color: "#f8fafc" },
+  service: { label: "Tug / Pilot / Service", color: "#f97316" },
+  military: { label: "Military", color: "#94a3b8" },
+  other: { label: "Other type", color: "#93c5fd" },
+  unknown: { label: "Unknown type", color: "#cbd5e1" },
+};
+const TRC_OTHER_NUMERIC = ["lat", "lon", "speed_knots", "course", "heading", "length_m", "distance_km", "bearing_deg", "vessel_type_code"];
+const TRC_STORE_OTHERS = "tanker-radar-card.show-others";
 
 const TRC_FALLBACK_CENTER = [1.26, 103.83];
 
@@ -217,6 +233,59 @@ function trcRotation(v) {
   const cog = trcNum(v.course);
   if (cog !== null && cog >= 0 && cog < 360) return cog;
   return 0;
+}
+
+function trcOther(o) {
+  if (!o || o.mmsi === undefined || o.mmsi === null) return null;
+  const mmsi = String(o.mmsi).replace(/\D/g, "");
+  if (!mmsi) return null;
+  const out = { ...o, mmsi: Number(mmsi) };
+  for (const k of TRC_OTHER_NUMERIC) if (k in out) out[k] = trcNum(out[k]);
+  if (out.lat === null || out.lon === null) return null;
+  out.category = Object.prototype.hasOwnProperty.call(TRC_OTHER_CATS, out.category) ? out.category : "unknown";
+  return out;
+}
+
+/* Vessel artwork, 64x64 top view with the bow pointing north; __C__ is the category colour */
+const TRC_OTHER_ICONS = {
+  ferry: "<path d=\"M32 7 C40.5 7 45 12 45 19 L45 51 C45 55.5 42.5 57.5 39 57.5 L25 57.5 C21.5 57.5 19 55.5 19 51 L19 19 C19 12 23.5 7 32 7 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"22.5\" y=\"13.5\" width=\"19\" height=\"39\" rx=\"3.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><rect x=\"26\" y=\"20\" width=\"12\" height=\"27\" rx=\"2\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><path d=\"M25.5 16.5 Q32 14.8 38.5 16.5\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><line x1=\"24.2\" y1=\"22\" x2=\"24.2\" y2=\"46\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-dasharray=\"3 2.5\" stroke-linecap=\"round\"/><line x1=\"39.8\" y1=\"22\" x2=\"39.8\" y2=\"46\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-dasharray=\"3 2.5\" stroke-linecap=\"round\"/>",
+  high_speed: "<path d=\"M22.5 6 L26 17.5 Q32 14.5 38 17.5 L41.5 6 L44 19 L44 58 L39 58 L39 51.5 Q32 50 25 51.5 L25 58 L20 58 L20 19 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"25.5\" y1=\"18\" x2=\"25.5\" y2=\"51\" stroke=\"#111827\" stroke-width=\"1.4\" stroke-linecap=\"round\"/><line x1=\"38.5\" y1=\"18\" x2=\"38.5\" y2=\"51\" stroke=\"#111827\" stroke-width=\"1.4\" stroke-linecap=\"round\"/><path d=\"M32 18.5 C35.5 18.5 37.5 21.5 37.5 25.5 L37.5 36 L26.5 36 L26.5 25.5 C26.5 21.5 28.5 18.5 32 18.5 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-linejoin=\"round\"/><path d=\"M28 23 Q32 20.8 36 23\" fill=\"none\" stroke=\"#111827\" stroke-width=\"1.9\" stroke-linecap=\"round\"/>",
+  cargo: "<path d=\"M32 6 C36.5 11 40 16.5 40 22 L40 49 C40 54 38 57.5 35.5 58 L28.5 58 C26 57.5 24 54 24 49 L24 22 C24 16.5 27.5 11 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"26.2\" y=\"18.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"18.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"26.2\" y=\"27.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"27.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"26.2\" y=\"36.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"36.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"25.5\" y=\"45.5\" width=\"13\" height=\"7.5\" rx=\"1.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"27\" y1=\"47.8\" x2=\"37\" y2=\"47.8\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>",
+  fishing: "<line x1=\"23\" y1=\"33\" x2=\"10\" y2=\"46\" stroke=\"#111827\" stroke-width=\"3.4\" stroke-linecap=\"round\"/><line x1=\"23\" y1=\"33\" x2=\"10\" y2=\"46\" stroke=\"#FFFFFF\" stroke-width=\"1.2\" stroke-linecap=\"round\"/><line x1=\"41\" y1=\"33\" x2=\"54\" y2=\"46\" stroke=\"#111827\" stroke-width=\"3.4\" stroke-linecap=\"round\"/><line x1=\"41\" y1=\"33\" x2=\"54\" y2=\"46\" stroke=\"#FFFFFF\" stroke-width=\"1.2\" stroke-linecap=\"round\"/><path d=\"M32 9 C38 13.5 42.5 19.5 42.5 26.5 L42.5 49 C42.5 53 40 55 37 55 L27 55 C24 55 21.5 53 21.5 49 L21.5 26.5 C21.5 19.5 26 13.5 32 9 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"25.5\" y=\"18.5\" width=\"13\" height=\"12.5\" rx=\"2.2\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"27.5\" y1=\"21\" x2=\"36.5\" y2=\"21\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/><path d=\"M24.5 51 L26.5 42 L37.5 42 L39.5 51\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
+  sailing: "<path d=\"M32 6 C36.5 13 39.5 22 39.5 33 C39.5 43.5 37.5 52.5 35 58 L29 58 C26.5 52.5 24.5 43.5 24.5 33 C24.5 22 27.5 13 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><path d=\"M32 10 L23.5 23 L32 25 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-linejoin=\"round\"/><path d=\"M32 25.5 L47.5 43.5 L32 49.5 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.9\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"25.5\" x2=\"32\" y2=\"50.5\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"25.5\" r=\"2.2\" fill=\"#111827\"/>",
+  motor_yacht: "<path d=\"M32 6 C37 12.5 41 20.5 41 29.5 L41 51 C41 55.5 37.5 58 32 58 C26.5 58 23 55.5 23 51 L23 29.5 C23 20.5 27 12.5 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"11\" x2=\"32\" y2=\"19\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><rect x=\"25.5\" y=\"20\" width=\"13\" height=\"27\" rx=\"6.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><path d=\"M27.2 25 Q32 21.8 36.8 25\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><rect x=\"28.2\" y=\"29\" width=\"7.6\" height=\"14.5\" rx=\"3.8\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>",
+  service: "<path d=\"M32 9 C41.5 9 47.5 14.5 47.5 24 L47.5 44 C47.5 51.5 42 55.5 32 55.5 C22 55.5 16.5 51.5 16.5 44 L16.5 24 C16.5 14.5 22.5 9 32 9 Z\" fill=\"none\" stroke=\"#111827\" stroke-width=\"3.6\" stroke-dasharray=\"6.5 3.5\" stroke-linecap=\"round\"/><path d=\"M32 10.5 C40.5 10.5 46 15.5 46 24 L46 44 C46 50.5 41 54 32 54 C23 54 18 50.5 18 44 L18 24 C18 15.5 23.5 10.5 32 10.5 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"24.5\" y=\"18\" width=\"15\" height=\"15\" rx=\"3\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><path d=\"M26.5 21 Q32 19 37.5 21\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"43\" r=\"3\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\"/>",
+  military: "<polygon points=\"32,6 40,21 40,51 38,58 26,58 24,51 24,21\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"11.5\" x2=\"32\" y2=\"18\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><polygon points=\"29,18 35,18 36,22.5 28,22.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><polygon points=\"27,25.5 37,25.5 38,44 26,44\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"28\" y1=\"28.5\" x2=\"36\" y2=\"28.5\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/><rect x=\"27.5\" y=\"47\" width=\"9\" height=\"7.5\" fill=\"none\" stroke=\"#111827\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>",
+  unknown: "<polygon points=\"32,6 46,48 32,40 18,48\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/>",
+};
+
+function trcOtherIconKey(o) {
+  switch (o.category) {
+    case "passenger":
+      return "ferry";
+    case "high_speed":
+      return "high_speed";
+    case "cargo":
+      return "cargo";
+    case "fishing":
+      return "fishing";
+    case "leisure":
+      return trcNum(o.vessel_type_code) === 36 ? "sailing" : "motor_yacht";
+    case "service":
+      return "service";
+    case "military":
+      return "military";
+    default:
+      return "unknown";
+  }
+}
+
+function trcOtherSvg(o, size) {
+  const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
+  const moving = (trcNum(o.speed_knots) || 0) > 0.5;
+  const rot = moving || trcNum(o.heading) !== null ? trcRotation(o) : 0;
+  const art = TRC_OTHER_ICONS[trcOtherIconKey(o)].split("__C__").join(cat.color);
+  return `<svg viewBox="0 0 64 64" width="${size}" height="${size}" style="transform:rotate(${rot}deg)">${art}</svg>`;
 }
 
 function trcFlag(mmsi) {
@@ -484,6 +553,19 @@ const TRC_STYLE = `
   button.chip:hover { border-color: rgba(34, 211, 238, 0.7); color: #fff; }
   button.chip.active { background: rgba(34, 211, 238, 0.2); border-color: #22d3ee; color: #e0fbff; font-weight: 700; }
   button.chip.gold.active { background: rgba(255, 215, 0, 0.16); border-color: #ffd700; color: #ffe680; }
+  button.chip.others.active { background: rgba(244, 114, 182, 0.16); border-color: #f472b6; color: #ffd6ec; }
+  .pill.others b { color: #f472b6; }
+  .other-ship { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 3px rgba(0, 0, 0, 0.7)); }
+  .other-ship svg { transition: transform 0.6s ease; }
+  .trc-popup .leaflet-popup-content-wrapper { background: rgba(10, 22, 38, 0.95); color: #e2e8f0; border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 10px; }
+  .trc-popup .leaflet-popup-tip { background: rgba(10, 22, 38, 0.95); }
+  .trc-popup .leaflet-popup-content { margin: 10px 12px; font: 12px/1.4 system-ui, sans-serif; }
+  .op-name { font-weight: 700; font-size: 13px; color: #fff; }
+  .op-cat { font-weight: 600; margin-bottom: 6px; }
+  .op table { border-collapse: collapse; width: 100%; }
+  .op td { padding: 1px 0; vertical-align: top; }
+  .op td:first-child { color: #94a3b8; padding-right: 10px; white-space: nowrap; }
+  .op-src { margin-top: 6px; font-size: 10px; letter-spacing: 0.08em; color: #22d3ee; }
   .layers {
     position: absolute; right: 10px; top: calc(var(--trc-hud-h, 90px) + 18px); z-index: 790;
     border-radius: 10px; padding: 6px; display: flex; flex-direction: column; gap: 4px;
@@ -643,6 +725,11 @@ class TankerRadarCard extends HTMLElement {
     this._ringLayer = null;
     this._homeMarker = null;
     this._markers = new Map();
+    this._otherLayer = null;
+    this._otherMarkers = new Map();
+    this._others = [];
+    this._otherCount = 0;
+    this._showOthers = null;
     this._vessels = [];
     this._byMmsi = new Map();
     this._filter = "all";
@@ -677,6 +764,15 @@ class TankerRadarCard extends HTMLElement {
     this._config = merged;
     this._privacy = merged.privacy_mode === true;
     this._showRings = merged.show_range_rings !== false && !this._privacy;
+    if (this._showOthers === null) {
+      let stored = null;
+      try {
+        stored = window.localStorage.getItem(TRC_STORE_OTHERS);
+      } catch (err) {
+        stored = null;
+      }
+      this._showOthers = stored === "1" ? true : stored === "0" ? false : merged.show_other_vessels === true;
+    }
     if (!this._built || layerChanged) {
       this._layerKey = ["satellite", "bathymetry", "dark"].includes(merged.default_layer) ? merged.default_layer : "satellite";
     }
@@ -785,7 +881,8 @@ class TankerRadarCard extends HTMLElement {
       <button class="chip" data-filter="all">All</button>
       <button class="chip" data-filter="laden">Laden Only</button>
       <button class="chip" data-filter="local">Local RF Only</button>
-      <button class="chip gold" data-toggle="rings">Show Radar Rings</button>`;
+      <button class="chip gold" data-toggle="rings">Show Radar Rings</button>
+      <button class="chip others" data-toggle="others" title="Ferries, cargo ships, fishing boats and yachts heard by your own SDR">Other Vessels</button>`;
 
     this._el.regions.addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-region]");
@@ -800,6 +897,16 @@ class TankerRadarCard extends HTMLElement {
       } else if (btn.dataset.toggle === "rings") {
         this._showRings = !this._showRings;
         this._updateRings();
+        this._updateButtons();
+      } else if (btn.dataset.toggle === "others") {
+        this._showOthers = !this._showOthers;
+        try {
+          window.localStorage.setItem(TRC_STORE_OTHERS, this._showOthers ? "1" : "0");
+        } catch (err) {
+          /* storage unavailable: the toggle still works for this view */
+        }
+        this._renderOthers(true);
+        if (this._stateObj) this._renderHud(this._stateObj, this._stateObj.attributes || {});
         this._updateButtons();
       }
     });
@@ -945,6 +1052,7 @@ class TankerRadarCard extends HTMLElement {
     this._setLayer(this._layerKey);
 
     this._ringLayer = L.layerGroup().addTo(this._map);
+    this._otherLayer = L.layerGroup().addTo(this._map);
     this._shipLayer = L.layerGroup().addTo(this._map);
     if (!this._privacy) {
       this._homeMarker = L.marker(home, {
@@ -959,6 +1067,7 @@ class TankerRadarCard extends HTMLElement {
     this._map.on("zoomend", () => {
       this._el.wrap.classList.toggle("lowzoom", this._map.getZoom() < 8.5);
       this._renderMarkers(true);
+      this._renderOthers(true);
     });
     this._el.wrap.classList.toggle("lowzoom", this._map.getZoom() < 8.5);
     this._map.on("click", () => {
@@ -1037,6 +1146,11 @@ class TankerRadarCard extends HTMLElement {
     });
     const rings = this._el.filters.querySelector("[data-toggle='rings']");
     if (rings) rings.classList.toggle("active", this._showRings);
+    const others = this._el.filters.querySelector("[data-toggle='others']");
+    if (others) {
+      others.classList.toggle("active", this._showOthers === true);
+      others.textContent = `Other Vessels (${this._otherCount})`;
+    }
     this._el.layers.querySelectorAll("[data-layer]").forEach((b) => {
       b.classList.toggle("active", b.dataset.layer === this._layerKey);
     });
@@ -1111,9 +1225,14 @@ class TankerRadarCard extends HTMLElement {
     const attrs = st.attributes || {};
     this._vessels = Array.isArray(attrs.vessels) ? attrs.vessels.map(trcVessel).filter(Boolean) : [];
     this._byMmsi = new Map(this._vessels.map((v) => [v.mmsi, v]));
+    this._others = Array.isArray(attrs.other_vessels)
+      ? attrs.other_vessels.map(trcOther).filter((o) => o && !this._byMmsi.has(o.mmsi))
+      : [];
+    this._otherCount = trcNum(attrs.other_vessels_count) ?? this._others.length;
 
     this._renderHud(st, attrs);
     this._renderMarkers(false);
+    this._renderOthers(false);
     this._renderList();
     this._updateButtons();
     this._renderInspector(false);
@@ -1163,7 +1282,9 @@ class TankerRadarCard extends HTMLElement {
       <span class="pill rf"><b>${local}</b><span>Local SDR</span></span>
       <span class="pill"><b>${global}</b><span>Global Net</span></span>
       <span class="pill laden"><b>${laden}</b><span>Laden</span></span>
-      <span class="pill ballast"><b>${ballast}</b><span>Ballast</span></span>`;
+      <span class="pill ballast"><b>${ballast}</b><span>Ballast</span></span>${
+        this._showOthers ? `<span class="pill others"><b>${this._otherCount}</b><span>Other Ships</span></span>` : ""
+      }`;
 
     const feed = (label, cls, title) => `<span class="feed ${cls}" title="${trcEsc(title)}"><b></b>${label}</span>`;
     const mqttLast = attrs.mqtt_last_message ? Date.parse(attrs.mqtt_last_message) : NaN;
@@ -1254,6 +1375,93 @@ class TankerRadarCard extends HTMLElement {
         this._markers.delete(mmsi);
       }
     }
+  }
+
+  _renderOthers(force) {
+    if (!this._map || !this._L || !this._otherLayer) return;
+    const L = this._L;
+    if (!this._showOthers) {
+      if (this._otherMarkers.size) {
+        this._otherLayer.clearLayers();
+        this._otherMarkers.clear();
+      }
+      return;
+    }
+    const z = this._map.getZoom();
+    const size = z >= 12 ? 34 : z >= 10 ? 28 : z >= 8 ? 24 : 18;
+    const keep = new Set();
+    this._others.forEach((o) => {
+      keep.add(o.mmsi);
+      const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
+      const tip = `${trcEsc(o.name)} ${TRC_DOT} ${trcEsc(o.category_label || cat.label)}${
+        trcNum(o.speed_knots) !== null ? ` ${TRC_DOT} ${trcFmt(o.speed_knots, 1, "kn")}` : ""
+      }`;
+      const key = [Math.round(trcRotation(o)), Math.round((trcNum(o.speed_knots) || 0) * 2), o.category, size].join("|");
+      let entry = this._otherMarkers.get(o.mmsi);
+      if (!entry) {
+        const marker = L.marker([o.lat, o.lon], {
+          icon: this._otherIcon(o, size),
+          riseOnHover: true,
+          keyboard: false,
+          zIndexOffset: -200,
+        });
+        marker.bindTooltip(tip, { direction: "top", offset: [0, -size / 2], className: "trc-tip" });
+        marker.bindPopup(() => this._otherPopup(o.mmsi), { className: "trc-popup", maxWidth: 260 });
+        marker.addTo(this._otherLayer);
+        entry = { marker, key, tip };
+        this._otherMarkers.set(o.mmsi, entry);
+      } else {
+        const ll = entry.marker.getLatLng();
+        if (ll.lat !== o.lat || ll.lng !== o.lon) entry.marker.setLatLng([o.lat, o.lon]);
+        if (force || entry.key !== key) {
+          entry.marker.setIcon(this._otherIcon(o, size));
+          entry.key = key;
+        }
+        if (entry.tip !== tip) {
+          entry.marker.setTooltipContent(tip);
+          entry.tip = tip;
+        }
+      }
+    });
+    for (const [mmsi, entry] of this._otherMarkers) {
+      if (!keep.has(mmsi)) {
+        this._otherLayer.removeLayer(entry.marker);
+        this._otherMarkers.delete(mmsi);
+      }
+    }
+  }
+
+  _otherIcon(o, size) {
+    return this._L.divIcon({
+      className: "tr-icon",
+      html: `<div class="other-ship">${trcOtherSvg(o, size)}</div>`,
+      iconSize: [size, size],
+      iconAnchor: [size / 2, size / 2],
+    });
+  }
+
+  _otherPopup(mmsi) {
+    const o = this._others.find((x) => x.mmsi === mmsi);
+    if (!o) return "<div class=\"op\">No longer received</div>";
+    const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
+    const dist = trcNum(o.distance_km);
+    const row = (k, val) => (val === null || val === undefined || val === "" ? "" : `<tr><td>${k}</td><td>${val}</td></tr>`);
+    return `<div class="op">
+      <div class="op-name">${trcEsc(o.name)}</div>
+      <div class="op-cat" style="color:${cat.color}">${trcEsc(o.category_label || cat.label)}</div>
+      <table>
+        ${row("MMSI", o.mmsi)}
+        ${row("Flag", trcEsc(trcFlag(o.mmsi)))}
+        ${row("Speed", trcNum(o.speed_knots) !== null ? trcFmt(o.speed_knots, 1, "kn") : null)}
+        ${row("Course", trcNum(o.course) !== null ? `${Math.round(o.course)}${TRC_DEG}` : null)}
+        ${row("Length", trcNum(o.length_m) !== null ? `${o.length_m} m` : null)}
+        ${row("Destination", o.destination ? trcEsc(o.destination) : null)}
+        ${row("Status", o.nav_status ? trcEsc(o.nav_status) : null)}
+        ${this._privacy ? "" : row("Distance", dist !== null ? `${dist.toFixed(1)} km ${trcEsc(trcCompassPoint(o.bearing_deg))}` : null)}
+        ${row("Heard", trcEsc(trcRelTime(o.last_seen)))}
+      </table>
+      <div class="op-src">LIVE RF ${TRC_DOT} own receiver</div>
+    </div>`;
   }
 
   _shipIcon(v, size, selected) {
@@ -1482,6 +1690,7 @@ const TRC_EDITOR_SCHEMA = [
   { name: "show_vessel_list", selector: { boolean: {} } },
   { name: "auto_fit", selector: { boolean: {} } },
   { name: "privacy_mode", selector: { boolean: {} } },
+  { name: "show_other_vessels", selector: { boolean: {} } },
 ];
 
 const TRC_EDITOR_LABELS = {
@@ -1494,6 +1703,7 @@ const TRC_EDITOR_LABELS = {
   show_vessel_list: "Show vessel list",
   auto_fit: "Auto fit to tankers when none are near home",
   privacy_mode: "Privacy mode (hide home marker, rings, distance and bearing)",
+  show_other_vessels: "Show other vessels (ferries, cargo, boats from your own SDR) by default",
 };
 
 class TankerRadarCardEditor extends HTMLElement {

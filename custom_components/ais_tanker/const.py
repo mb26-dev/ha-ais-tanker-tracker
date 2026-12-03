@@ -13,7 +13,7 @@ CARD_FILENAME: Final = "tanker-radar-card.js"
 CARD_URL_BASE: Final = "/ais_tanker_static"
 
 DEFAULT_TITLE: Final = "AIS Tanker Tracker"
-INTEGRATION_VERSION: Final = "1.2.5"
+INTEGRATION_VERSION: Final = "1.3.0"
 
 # ---------------------------------------------------------------------------
 # Config / options keys
@@ -114,6 +114,10 @@ MAX_RAW_CACHE: Final = 5000
 MAX_REJECTED_CACHE: Final = 20000
 REJECTED_TTL_SECONDS: Final = 6 * 3600
 MAX_OVERVIEW_VESSELS: Final = 500
+# Other (non tanker) vessels heard by the local SDR: ferries, passenger and
+# cargo ships, fishing boats, yachts. Kept only for the card's optional layer.
+MAX_OTHER_CACHE: Final = 1000
+MAX_OVERVIEW_OTHER_VESSELS: Final = 200
 
 # ---------------------------------------------------------------------------
 # Zone events
@@ -186,6 +190,40 @@ TANKER_TYPE_LABELS: Final[dict[int, str]] = {
     88: "Tanker (Reserved)",
     89: "Tanker (No Additional Info)",
 }
+
+# Ship MMSIs start with a Maritime Identification Digit 2..7; base stations
+# (00MID..), group calls (0MID..), SAR aircraft (111MID..), AtoN (99MID..) and
+# SART / MOB devices (97x..) are not ships
+SHIP_MMSI_MIN: Final = 200_000_000
+SHIP_MMSI_MAX: Final = 799_999_999
+
+# Categories of other vessels (key, label) for AIS ship type codes
+OTHER_CATEGORY_UNKNOWN: Final = "unknown"
+OTHER_TYPE_CATEGORIES: Final[dict[int, tuple[str, str]]] = {
+    30: ("fishing", "Fishing"),
+    31: ("service", "Towing"),
+    32: ("service", "Towing (large)"),
+    33: ("service", "Dredging / underwater ops"),
+    34: ("service", "Diving ops"),
+    35: ("military", "Military ops"),
+    36: ("leisure", "Sailing"),
+    37: ("leisure", "Pleasure craft"),
+    50: ("service", "Pilot vessel"),
+    51: ("service", "Search and rescue"),
+    52: ("service", "Tug"),
+    53: ("service", "Port tender"),
+    54: ("service", "Anti-pollution"),
+    55: ("service", "Law enforcement"),
+    58: ("service", "Medical transport"),
+    59: ("service", "Noncombatant ship"),
+}
+OTHER_RANGE_CATEGORIES: Final[tuple[tuple[int, int, str, str], ...]] = (
+    (20, 29, "high_speed", "Wing in ground"),
+    (40, 49, "high_speed", "High speed craft"),
+    (60, 69, "passenger", "Passenger / ferry"),
+    (70, 79, "cargo", "Cargo"),
+    (90, 99, "other", "Other type"),
+)
 
 NAV_STATUS_LABELS: Final[dict[int, str]] = {
     0: "Under way using engine",

@@ -135,11 +135,31 @@ AIS-catcher equivalent settings:
 
 Tip: feed your station to AISHub as well. Station owners get an AISHub API key in return, which adds a second global source.
 
+### Other vessels from your own receiver
+
+Your receiver hears much more than tankers: ferries, speed boats, cargo ships, fishing boats and yachts. Since 1.3.0
+the integration keeps these ships too (only from your own SDR, never from the global feeds) and the radar card shows
+them on demand with the **Other Vessels** button. Each category has its own top-view ship icon and colour:
+
+| Category | AIS ship types | Colour |
+|---|---|---|
+| Ferry / Passenger | 60-69 | pink |
+| High speed craft | 20-29, 40-49 | violet |
+| Cargo | 70-79 | orange |
+| Fishing | 30 | green |
+| Sailing / Pleasure | 36, 37 | white |
+| Tug / Pilot / Service | 31-34, 50-59 | dark orange |
+| Military | 35 | grey |
+| Other / Unknown | 90-99, not sent yet | light blue / light grey |
+
+Click a ship for name, flag, speed, course, length, destination and when it was last heard. Base stations and aids to
+navigation are not shown. Other vessels never create device trackers, sensors or zone events.
+
 ## Entities
 
 | Entity | Content |
 |---|---|
-| `sensor.ais_tanker_overview` | Number of active tankers. Attributes: `vessels` (list with all data, up to 500), counters per source, feed status of MQTT / aisstream.io / AISHub |
+| `sensor.ais_tanker_overview` | Number of active tankers. Attributes: `vessels` (list with all data, up to 500), `other_vessels` (non tanker ships from your own SDR, up to 200) and `other_vessels_count`, counters per source, feed status of MQTT / aisstream.io / AISHub |
 | `sensor.ais_tanker_local_count` | Tankers received by the local SDR |
 | `sensor.ais_tanker_global_count` | Tankers from aisstream.io + AISHub |
 | `device_tracker.ais_tanker_<mmsi>` | Nearest N tankers with position, name, IMO, call sign, type, size class, speed, course, heading, draught, load state, dimensions, destination, ETA, distance and bearing from home, source, last seen, zones |
@@ -270,6 +290,7 @@ show_range_rings: true
 show_vessel_list: true
 auto_fit: true
 privacy_mode: false
+show_other_vessels: false
 ```
 
 | Option | Default | Description |
@@ -285,6 +306,7 @@ privacy_mode: false
 | `show_vessel_list` | `true` | Nearest-tankers strip |
 | `auto_fit` | `true` | Zoom to all tankers if none is near home |
 | `privacy_mode` | `false` | Hide home marker, range rings, distance and bearing |
+| `show_other_vessels` | `false` | Start with the other vessels (ferries, cargo, boats from your own SDR) shown. The **Other Vessels** button switches them on and off; the choice is remembered per browser |
 
 If you used an earlier manual copy of the card, remove its dashboard resource to avoid loading it twice.
 
