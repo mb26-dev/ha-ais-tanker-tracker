@@ -3,7 +3,8 @@
 The download is meant to be attached to bug reports, so it never contains
 API keys, the home location, zone coordinates or anything that could be used
 to work out where the user lives (distance and bearing from home are removed
-from the vessel samples).
+from the vessel samples). Pelyr data may not be passed on, so Pelyr vessels
+are left out of the samples.
 """
 
 from __future__ import annotations
@@ -17,11 +18,20 @@ from .const import (
     CONF_AISHUB_API_KEY,
     CONF_AISHUB_ZONES,
     CONF_AISSTREAM_API_KEY,
+    CONF_OPENWATERS_TOKEN,
+    CONF_PELYR_API_KEY,
     INTEGRATION_VERSION,
+    SOURCE_PELYR,
 )
 from .coordinator import AisTankerConfigEntry
 
-TO_REDACT_OPTIONS = {CONF_AISHUB_API_KEY, CONF_AISSTREAM_API_KEY, CONF_AISHUB_ZONES}
+TO_REDACT_OPTIONS = {
+    CONF_AISHUB_API_KEY,
+    CONF_AISSTREAM_API_KEY,
+    CONF_PELYR_API_KEY,
+    CONF_OPENWATERS_TOKEN,
+    CONF_AISHUB_ZONES,
+}
 
 # Vessel fields that are relative to the home location
 TO_REDACT_VESSEL = {"distance_km", "bearing_deg"}
@@ -67,6 +77,8 @@ async def async_get_config_entry_diagnostics(
             "cache_sizes": {
                 "local_sdr": _size(coordinator, "_local"),
                 "aisstream": _size(coordinator, "_stream"),
+                "pelyr": _size(coordinator, "_pelyr"),
+                "open_waters": _size(coordinator, "_openwaters"),
                 "aishub": _size(coordinator, "_aishub"),
                 "rejected_non_tankers": _size(coordinator, "_rejected"),
                 "other_local_ships": _size(coordinator, "_others"),
@@ -85,6 +97,8 @@ async def async_get_config_entry_diagnostics(
         "counts": {
             "local_sdr": data.local_count,
             "aisstream": data.aisstream_count,
+            "pelyr": data.pelyr_count,
+            "open_waters": data.openwaters_count,
             "aishub": data.aishub_count,
             "demo": data.demo_count,
             "pending_unclassified": data.pending_count,
@@ -101,6 +115,8 @@ async def async_get_config_entry_diagnostics(
             "messages_total": data.aisstream_messages_total,
             "last_message": data.aisstream_last_message,
         },
+        "stream_sources": data.sources,
+        "source_notice": data.source_notice,
         "aishub": {
             "status": data.aishub_status,
             "last_sync": data.last_aishub_sync,
@@ -108,7 +124,7 @@ async def async_get_config_entry_diagnostics(
         },
         "vessel_sample": [
             async_redact_data(vessel, TO_REDACT_VESSEL)
-            for vessel in data.vessels[:VESSEL_SAMPLE_SIZE]
+            for vessel in [v for v in data.vessels if v.get("source") != SOURCE_PELYR][:VESSEL_SAMPLE_SIZE]
         ],
     }
     return diagnostics

@@ -1,5 +1,34 @@
 # Changelog
 
+## 1.4.0 - 2026-12-22
+
+aisstream.io switches its free stream off on 31 December 2026. This release adds two free replacements and lets
+aisstream.io end cleanly.
+
+- **New source: Pelyr** (`wss://stream.pelyr.com/v1/stream`, free API key for non-commercial use). The key is sent in
+  the `Authorization` header only. The zones are cut to the plan limits from the welcome frame (free: 10 boxes,
+  3.5 million km², nearest to home first). Ship types come from the ship database, your receiver and Open Waters;
+  Pelyr is asked for the static data of up to 50 unknown ships at a time, in rotation. Credits from Pelyr's source
+  list are shown on the card. Close code 4012 reconnects after a random 5-30 s, a revoked key stops the source.
+- **New source: Open Waters AIS** (`wss://ais.openwaters.io/v0/stream`, free personal token, no account). Uses the
+  aisstream.io protocol; the zones are cut to about 20 x 20 degrees around home.
+- Ships reported by several streams are merged by MMSI; the newest receive time wins, late messages no longer move a
+  ship back. Your own receiver keeps priority.
+- **aisstream.io ends cleanly:** from 1 January 2027 (UTC) it is not contacted any more and its status is `ended`.
+  Repeated failures stop the reconnect attempts instead of looping. Before the end date a repair hint appears when
+  aisstream.io is the only online source, afterwards a repair hint asks to remove the key.
+- New diagnostic sensors `sensor.ais_tanker_pelyr_status`, `sensor.ais_tanker_open_waters_status` and
+  `sensor.ais_tanker_aisstream_status` (`disabled`, `connecting`, `connected`, `ended`, `error`). A rejected key or
+  token creates a repair issue.
+- Overview sensor: new attributes `sources`, `source_notice`, `attributions`, `pelyr_count`, `open_waters_count`;
+  `aisstream_status` now holds only the state (details are in `sources`). Every vessel has an `attribution`.
+- Radar card: feed lights for Pelyr and Open Waters, a hint on the map instead of an empty map when the online data
+  is missing, credits in the map corner and the data source of each ship in the inspector.
+- Diagnostics: new keys redacted, stream status added, Pelyr vessels left out of the samples (Pelyr data may not be
+  passed on).
+- README: new section "Data sources" with limits and licences; installation section and image links updated.
+- Validate workflow: strict hassfest brand image check as in the HACS default check.
+
 ## 1.3.1 - 2026-12-03
 
 - Other vessels are easier to spot: larger icons at every zoom level and a glow in the category colour, so light

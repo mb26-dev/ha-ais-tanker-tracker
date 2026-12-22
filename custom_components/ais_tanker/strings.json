@@ -3,13 +3,15 @@
     "step": {
       "user": {
         "title": "AIS Tanker Tracker",
-        "description": "Tracks tanker vessels (AIS ship type 80-89) from the local AIS-catcher MQTT stream, aisstream.io and AISHub.",
+        "description": "Tracks tanker vessels (AIS ship type 80-89) from the local AIS-catcher MQTT stream, Pelyr, Open Waters AIS, aisstream.io (until 31 December 2026) and AISHub.",
         "data": {
           "enable_mqtt": "Use local AIS-catcher via MQTT",
           "mqtt_topic": "MQTT topic",
-          "aisstream_api_key": "aisstream.io API key",
+          "pelyr_api_key": "Pelyr API key",
+          "openwaters_token": "Open Waters AIS token",
+          "aisstream_api_key": "aisstream.io API key (ends 31 December 2026)",
           "aishub_api_key": "AISHub username / API key",
-          "aishub_zones": "Zones (aisstream.io + AISHub)",
+          "aishub_zones": "Zones (streams + AISHub)",
           "aishub_scan_interval": "AISHub request interval",
           "stale_timeout_minutes": "Stale timeout",
           "max_tracked_vessels": "Maximum device trackers",
@@ -19,9 +21,11 @@
         "data_description": {
           "enable_mqtt": "Subscribe to the JSON messages published by the AIS-catcher add-on (MSGFORMAT JSON_FULL).",
           "mqtt_topic": "Topic used by AIS-catcher, wildcards allowed (for example ais/# or ais/data).",
-          "aisstream_api_key": "Free real time AIS feed (sign in at aisstream.io). Leave empty to disable.",
+          "pelyr_api_key": "Free key from dashboard.pelyr.com (starts with pk_). Real time positions; the zones are cut to the free plan (10 boxes, 3.5 million km2), nearest to home first. Non-commercial use only, Pelyr is credited on the card. Leave empty to disable.",
+          "openwaters_token": "Free personal token from openwaters.io/ais/token (no account needed). Real time, aisstream.io compatible; the zones are cut to about 20 x 20 degrees around home. Leave empty to disable.",
+          "aisstream_api_key": "aisstream.io switches its free stream off on 31 December 2026 and existing keys stop working. Add Pelyr or Open Waters instead and remove this key.",
           "aishub_api_key": "Leave empty to disable AISHub.",
-          "aishub_zones": "Format name:latmin,latmax,lonmin,lonmax. Separate multiple zones with ; or new lines. Empty: global AISHub request and a 3 degree box around home for aisstream.io.",
+          "aishub_zones": "Format name:latmin,latmax,lonmin,lonmax. Separate multiple zones with ; or new lines. Used by Pelyr, Open Waters, aisstream.io and AISHub. Empty: global AISHub request and a 3 degree box around home for the streams.",
           "aishub_scan_interval": "Seconds between two AISHub requests (minimum 65, AISHub allows 1 request per minute).",
           "stale_timeout_minutes": "Vessels without updates for this time are removed.",
           "max_tracked_vessels": "Nearest tankers that get a device_tracker entity (0 disables trackers).",
@@ -35,7 +39,9 @@
       "invalid_zones": "Invalid zone definition. Use name:latmin,latmax,lonmin,lonmax with latmin < latmax and lonmin < lonmax.",
       "scan_interval_too_low": "The AISHub interval must be at least 65 seconds.",
       "tracker_interval_out_of_range": "The device tracker interval must be between 30 and 3600 seconds.",
-      "no_source": "Enable at least one source: MQTT, aisstream.io key, AISHub key or demo vessels."
+      "no_source": "Enable at least one source: MQTT, Pelyr key, Open Waters token, aisstream.io key, AISHub key or demo vessels.",
+      "invalid_key": "Invalid key or token (no spaces allowed).",
+      "invalid_pelyr_key": "A Pelyr API key starts with pk_."
     },
     "abort": {
       "already_configured": "AIS Tanker Tracker is already configured.",
@@ -50,9 +56,11 @@
         "data": {
           "enable_mqtt": "Use local AIS-catcher via MQTT",
           "mqtt_topic": "MQTT topic",
-          "aisstream_api_key": "aisstream.io API key",
+          "pelyr_api_key": "Pelyr API key",
+          "openwaters_token": "Open Waters AIS token",
+          "aisstream_api_key": "aisstream.io API key (ends 31 December 2026)",
           "aishub_api_key": "AISHub username / API key",
-          "aishub_zones": "Zones (aisstream.io + AISHub)",
+          "aishub_zones": "Zones (streams + AISHub)",
           "aishub_scan_interval": "AISHub request interval",
           "stale_timeout_minutes": "Stale timeout",
           "max_tracked_vessels": "Maximum device trackers",
@@ -62,9 +70,11 @@
         "data_description": {
           "enable_mqtt": "Subscribe to the JSON messages published by the AIS-catcher add-on (MSGFORMAT JSON_FULL).",
           "mqtt_topic": "Topic used by AIS-catcher, wildcards allowed (for example ais/# or ais/data).",
-          "aisstream_api_key": "Free real time AIS feed (sign in at aisstream.io). Leave empty to disable.",
+          "pelyr_api_key": "Free key from dashboard.pelyr.com (starts with pk_). Real time positions; the zones are cut to the free plan (10 boxes, 3.5 million km2), nearest to home first. Non-commercial use only, Pelyr is credited on the card. Leave empty to disable.",
+          "openwaters_token": "Free personal token from openwaters.io/ais/token (no account needed). Real time, aisstream.io compatible; the zones are cut to about 20 x 20 degrees around home. Leave empty to disable.",
+          "aisstream_api_key": "aisstream.io switches its free stream off on 31 December 2026 and existing keys stop working. Add Pelyr or Open Waters instead and remove this key.",
           "aishub_api_key": "Leave empty to disable AISHub.",
-          "aishub_zones": "Format name:latmin,latmax,lonmin,lonmax. Separate multiple zones with ; or new lines. Empty: global AISHub request and a 3 degree box around home for aisstream.io.",
+          "aishub_zones": "Format name:latmin,latmax,lonmin,lonmax. Separate multiple zones with ; or new lines. Used by Pelyr, Open Waters, aisstream.io and AISHub. Empty: global AISHub request and a 3 degree box around home for the streams.",
           "aishub_scan_interval": "Seconds between two AISHub requests (minimum 65, AISHub allows 1 request per minute).",
           "stale_timeout_minutes": "Vessels without updates for this time are removed.",
           "max_tracked_vessels": "Nearest tankers that get a device_tracker entity (0 disables trackers).",
@@ -78,7 +88,9 @@
       "invalid_zones": "Invalid zone definition. Use name:latmin,latmax,lonmin,lonmax with latmin < latmax and lonmin < lonmax.",
       "scan_interval_too_low": "The AISHub interval must be at least 65 seconds.",
       "tracker_interval_out_of_range": "The device tracker interval must be between 30 and 3600 seconds.",
-      "no_source": "Enable at least one source: MQTT, aisstream.io key, AISHub key or demo vessels."
+      "no_source": "Enable at least one source: MQTT, Pelyr key, Open Waters token, aisstream.io key, AISHub key or demo vessels.",
+      "invalid_key": "Invalid key or token (no spaces allowed).",
+      "invalid_pelyr_key": "A Pelyr API key starts with pk_."
     }
   },
   "entity": {
@@ -91,6 +103,36 @@
       },
       "global_count": {
         "name": "Global network tankers"
+      },
+      "pelyr_status": {
+        "name": "Pelyr status",
+        "state": {
+          "disabled": "Disabled",
+          "connecting": "Connecting",
+          "connected": "Connected",
+          "ended": "Ended",
+          "error": "Error"
+        }
+      },
+      "open_waters_status": {
+        "name": "Open Waters status",
+        "state": {
+          "disabled": "Disabled",
+          "connecting": "Connecting",
+          "connected": "Connected",
+          "ended": "Ended",
+          "error": "Error"
+        }
+      },
+      "aisstream_status": {
+        "name": "aisstream.io status",
+        "state": {
+          "disabled": "Disabled",
+          "connecting": "Connecting",
+          "connected": "Connected",
+          "ended": "Ended",
+          "error": "Error"
+        }
       }
     },
     "event": {
@@ -105,6 +147,28 @@
           }
         }
       }
+    }
+  },
+  "issues": {
+    "aisstream_shutdown": {
+      "title": "aisstream.io stops on 31 December 2026",
+      "description": "aisstream.io switches its free AIS stream off on 31 December 2026; your key stops working then and the tankers from the global network disappear from the map.\n\nAdd a replacement in **Settings → Devices & services → AIS Tanker Tracker → Configure**:\n\n- **Pelyr**: free key from dashboard.pelyr.com (non-commercial use)\n- **Open Waters AIS**: free personal token from openwaters.io/ais/token\n- **AISHub**: free with your own AIS receiver\n- your **own receiver** (AIS-catcher via MQTT)\n\nThis notice disappears once a Pelyr key or an Open Waters token is set."
+    },
+    "aisstream_ended": {
+      "title": "aisstream.io has ended",
+      "description": "aisstream.io switched its free AIS stream off on 31 December 2026. AIS Tanker Tracker no longer connects to it.\n\nRemove the aisstream.io key in **Settings → Devices & services → AIS Tanker Tracker → Configure**, and use Pelyr, Open Waters AIS, AISHub or your own receiver instead.\n\nThis notice disappears once the aisstream.io key is removed."
+    },
+    "stream_auth_failed": {
+      "title": "{source} rejected the key",
+      "description": "{source} did not accept the configured key or token, so AIS Tanker Tracker stopped connecting to it.\n\nCheck the key in **Settings → Devices & services → AIS Tanker Tracker → Configure**. Saving the options reconnects."
+    },
+    "stream_subscription_failed": {
+      "title": "{source} refused the subscription",
+      "description": "{source} refused the requested area. AIS Tanker Tracker stopped connecting to it.\n\nMake the zones smaller in **Settings → Devices & services → AIS Tanker Tracker → Configure**. Saving the options reconnects."
+    },
+    "stream_gave_up": {
+      "title": "{source} is not delivering data",
+      "description": "AIS Tanker Tracker could not get data from {source} after many attempts and stopped reconnecting.\n\nReload the integration to try again, or switch to Pelyr, Open Waters AIS, AISHub or your own receiver."
     }
   }
 }

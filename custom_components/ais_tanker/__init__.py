@@ -8,10 +8,20 @@ from homeassistant.components.frontend import add_extra_js_url
 from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
-from homeassistant.helpers import config_validation as cv
+from homeassistant.helpers import config_validation as cv, issue_registry as ir
 from homeassistant.helpers.typing import ConfigType
 
-from .const import CARD_FILENAME, CARD_URL_BASE, DOMAIN, INTEGRATION_VERSION, LOGGER
+from .const import (
+    CARD_FILENAME,
+    CARD_URL_BASE,
+    DOMAIN,
+    INTEGRATION_VERSION,
+    ISSUE_AISSTREAM_ENDED,
+    ISSUE_AISSTREAM_SHUTDOWN,
+    ISSUE_STREAM_FAILED,
+    LOGGER,
+    STREAM_SOURCES,
+)
 from .coordinator import AisTankerConfigEntry, AisTankerCoordinator
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.DEVICE_TRACKER, Platform.EVENT]
@@ -69,6 +79,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: AisTankerConfigEntry) -
         coordinator.async_stop()
         await coordinator.async_flush_static()
     return unload_ok
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: AisTankerConfigEntry) -> None:
+    """Remove the repair issues when the integration is deleted."""
+    issues = [ISSUE_AISSTREAM_SHUTDOWN, ISSUE_AISSTREAM_ENDED]
+    issues.extend(ISSUE_STREAM_FAILED.format(source=source) for source in STREAM_SOURCES)
+    for issue_id in issues:
+        ir.async_delete_issue(hass, DOMAIN, issue_id)
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: AisTankerConfigEntry) -> None:

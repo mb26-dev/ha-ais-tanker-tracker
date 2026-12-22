@@ -1,23 +1,24 @@
 """Data coordinator for the AIS Tanker Tracker integration.
 
-Merges three sources per MMSI (priority in this order):
-  * local AIS-catcher JSON messages received via MQTT (push)
-  * the aisstream.io websocket stream (push, real time)
+Merges these sources per MMSI:
+  * local AIS-catcher JSON messages received via MQTT (push, preferred)
+  * the websocket streams Pelyr, Open Waters AIS and aisstream.io (push,
+    real time; the newest receive time wins between them)
   * the global AISHub JSON web service (poll, rate limited)
 and publishes a filtered, enriched snapshot of tanker vessels (types 80..89).
+aisstream.io is switched off on 31 December 2026; from then on it is not
+contacted any more and a repair issue points to the other sources.
 Zone transitions (a tanker enters or leaves a configured zone) are fired as
 Home Assistant bus events and forwarded to the zone event entities.
 """
 
 from __future__ import annotations
 
-import asyncio
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 import json
 import math
-import random
 import re
 import time
 from typing import Any
@@ -28,6 +29,7 @@ from homeassistant.components import mqtt
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 from homeassistant.exceptions import ConfigEntryNotReady
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 from homeassistant.helpers.device_registry import DeviceEntryType, DeviceInfo
 from homeassistant.helpers.dispatcher import async_dispatcher_send
@@ -45,14 +47,9 @@ from .const import (
     AISHUB_STATUS_PENDING,
     AISHUB_STATUS_RATE_LIMITED,
     AISHUB_URL,
-    AISSTREAM_BACKOFF_MAX_SECONDS,
-    AISSTREAM_BACKOFF_MIN_SECONDS,
     AISSTREAM_DEFAULT_BOX_DEG,
-    AISSTREAM_HEARTBEAT_SECONDS,
-    AISSTREAM_MESSAGE_TYPES,
-    AISSTREAM_STABLE_SECONDS,
-    AISSTREAM_STATUS_CONNECTED,
-    AISSTREAM_STATUS_CONNECTING,
+    AISSTREAM_END_TIMESTAMP,
+    AISSTREAM_MAX_FAILED_CONNECTS,
     AISSTREAM_STATUS_DISABLED,
     AISSTREAM_URL,
     AIS_COURSE_NA,
@@ -70,6 +67,8 @@ from .const import (
     CONF_ENABLE_MQTT,
     CONF_MAX_TRACKED_VESSELS,
     CONF_MQTT_TOPIC,
+    CONF_OPENWATERS_TOKEN,
+    CONF_PELYR_API_KEY,
     CONF_STALE_TIMEOUT_MINUTES,
     CONF_TRACKER_MIN_WRITE_SECONDS,
     COORDINATOR_INTERVAL_SECONDS,
@@ -78,10 +77,14 @@ from .const import (
     DEFAULT_TITLE,
     DEMO_LOOP_SECONDS,
     DEMO_VESSELS,
+    DOCS_DATA_SOURCES_URL,
     DOMAIN,
     EVENT_ZONE_ENTERED,
     EVENT_ZONE_LEFT,
     INTEGRATION_VERSION,
+    ISSUE_AISSTREAM_ENDED,
+    ISSUE_AISSTREAM_SHUTDOWN,
+    ISSUE_STREAM_FAILED,
     LADEN_RATIO_LARGE,
     LADEN_RATIO_SMALL,
     LOAD_STATUS_BALLAST,
@@ -99,9 +102,15 @@ from .const import (
     MIN_TRACKER_WRITE_SECONDS,
     NAV_STATUS_LABELS,
     NAV_STATUS_UNKNOWN,
+    OPENWATERS_AREA_HEADROOM,
+    OPENWATERS_ATTRIBUTION,
+    OPENWATERS_MAX_AREA_SQDEG,
+    OPENWATERS_NAME,
+    OPENWATERS_URL,
     OTHER_CATEGORY_UNKNOWN,
     OTHER_RANGE_CATEGORIES,
     OTHER_TYPE_CATEGORIES,
+    PELYR_AREA_HEADROOM,
     PUSH_DEBOUNCE_SECONDS,
     REJECTED_TTL_SECONDS,
     SHIP_MMSI_MAX,
@@ -112,11 +121,18 @@ from .const import (
     SOURCE_AISSTREAM,
     SOURCE_DEMO,
     SOURCE_LOCAL,
+    SOURCE_OPENWATERS,
+    SOURCE_PELYR,
     STATIC_FIELDS,
     STATIC_TTL_SECONDS,
     STORAGE_KEY,
     STORAGE_SAVE_DELAY_SECONDS,
     STORAGE_VERSION,
+    STREAM_SOURCES,
+    STREAM_SOURCE_NAMES,
+    STREAM_STATE_CONNECTED,
+    STREAM_STATE_ENDED,
+    STREAM_STATE_ERROR,
     TANKER_TYPE_LABELS,
     TANKER_TYPE_MAX,
     TANKER_TYPE_MIN,
@@ -127,6 +143,18 @@ from .const import (
     ZONE_REASON_APPEARED,
     ZONE_REASON_LOST,
     ZONE_REASON_MOVED,
+)
+from .streams import (
+    FAILURE_AUTH,
+    FAILURE_GAVE_UP,
+    AisstreamProtocolSource,
+    Box,
+    PelyrSource,
+    StreamSource,
+    box_area_km2,
+    box_area_sqdeg,
+    fit_boxes,
+    select_static_candidates,
 )
 
 EARTH_RADIUS_KM = 6371.0088
@@ -213,6 +241,20 @@ class AisTankerData:
     aisstream_status: str = AISSTREAM_STATUS_DISABLED
     aisstream_messages_total: int = 0
     aisstream_last_message: str | None = None
+    pelyr_count: int = 0
+    openwaters_count: int = 0
+    # Status of the stream sources: {source: {name, state, detail, ...}}
+    sources: dict[str, dict[str, Any]] = field(default_factory=dict)
+    # Credits the card has to show for the data on the map
+    attributions: list[str] = field(default_factory=list)
+    # Hint for the card when data is missing (None, aisstream_ending,
+    # aisstream_ended, stream_error)
+    source_notice: str | None = None
+
+    @property
+    def stream_count(self) -> int:
+        """Tankers from all global networks (streams and AISHub)."""
+        return self.aisstream_count + self.pelyr_count + self.openwaters_count + self.aishub_count
 
 
 # ---------------------------------------------------------------------------
@@ -789,7 +831,7 @@ def iter_json_objects(payload: Any) -> Iterator[dict[str, Any]]:
 # Coordinator
 # ---------------------------------------------------------------------------
 class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
-    """Coordinator merging local MQTT AIS data and AISHub data."""
+    """Coordinator merging the local SDR, the stream sources and AISHub."""
 
     config_entry: AisTankerConfigEntry
 
@@ -808,6 +850,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         self._mqtt_topic: str = str(options[CONF_MQTT_TOPIC] or "").strip()
         self._aishub_key: str = str(options[CONF_AISHUB_API_KEY] or "").strip()
         self._aisstream_key: str = str(options[CONF_AISSTREAM_API_KEY] or "").strip()
+        self._pelyr_key: str = str(options.get(CONF_PELYR_API_KEY) or "").strip()
+        self._openwaters_token: str = str(options.get(CONF_OPENWATERS_TOKEN) or "").strip()
         try:
             self._zones: list[AisHubZone] = parse_zones(options[CONF_AISHUB_ZONES])
         except ValueError as err:
@@ -831,7 +875,9 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
 
         # Raw caches keyed by MMSI
         self._local: dict[int, dict[str, Any]] = {}
-        self._stream: dict[int, dict[str, Any]] = {}
+        self._stream: dict[int, dict[str, Any]] = {}  # aisstream.io
+        self._pelyr: dict[int, dict[str, Any]] = {}
+        self._openwaters: dict[int, dict[str, Any]] = {}
         self._aishub: dict[int, dict[str, Any]] = {}
         self._rejected: dict[int, float] = {}
         # Non tanker ships heard by the local SDR (ferries, cargo, boats)
@@ -858,13 +904,52 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         self._mqtt_last_message: float | None = None
         self._stopped: bool = False
 
-        # aisstream.io state
-        self._aisstream_task: asyncio.Task[None] | None = None
-        self._aisstream_status: str = (
-            AISSTREAM_STATUS_CONNECTING if self._aisstream_key else AISSTREAM_STATUS_DISABLED
-        )
-        self._aisstream_messages_total: int = 0
-        self._aisstream_last_message: float | None = None
+        # Websocket stream sources (Pelyr, Open Waters AIS, aisstream.io)
+        self._pelyr_static_asked: dict[int, float] = {}
+        self._issues: set[str] | None = None
+        self._sources: dict[str, StreamSource] = {
+            SOURCE_PELYR: PelyrSource(
+                hass,
+                self._session,
+                self._pelyr_key,
+                self._on_stream_record,
+                self._on_stream_state,
+                boxes=self._pelyr_boxes,
+                static_candidates=self._pelyr_static_candidates,
+            ),
+            SOURCE_OPENWATERS: AisstreamProtocolSource(
+                hass,
+                self._session,
+                self._openwaters_token,
+                self._on_stream_record,
+                self._on_stream_state,
+                source=SOURCE_OPENWATERS,
+                name=OPENWATERS_NAME,
+                url=OPENWATERS_URL,
+                boxes=self._openwaters_boxes,
+                convert=convert_aisstream_message,
+                attribution=OPENWATERS_ATTRIBUTION,
+            ),
+            SOURCE_AISSTREAM: AisstreamProtocolSource(
+                hass,
+                self._session,
+                self._aisstream_key,
+                self._on_stream_record,
+                self._on_stream_state,
+                source=SOURCE_AISSTREAM,
+                name=STREAM_SOURCE_NAMES[SOURCE_AISSTREAM],
+                url=AISSTREAM_URL,
+                boxes=self._aisstream_boxes,
+                convert=convert_aisstream_message,
+                end_timestamp=AISSTREAM_END_TIMESTAMP,
+                max_failed_connects=AISSTREAM_MAX_FAILED_CONNECTS,
+            ),
+        }
+        self._stream_caches: dict[str, dict[int, dict[str, Any]]] = {
+            SOURCE_PELYR: self._pelyr,
+            SOURCE_OPENWATERS: self._openwaters,
+            SOURCE_AISSTREAM: self._stream,
+        }
 
         self._demo_epoch: float = time.time()
 
@@ -898,6 +983,11 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         return dict(self._zone_events_total)
 
     @property
+    def sources(self) -> dict[str, StreamSource]:
+        """The websocket stream sources by source id."""
+        return dict(self._sources)
+
+    @property
     def zone_warmup_active(self) -> bool:
         """True while new tankers inside a zone do not fire 'entered' yet."""
         return time.monotonic() < self._zone_warmup_until
@@ -906,7 +996,7 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
     # Lifecycle
     # ------------------------------------------------------------------
     async def async_start(self) -> None:
-        """Subscribe to MQTT and start the aisstream.io connection if enabled."""
+        """Subscribe to MQTT and start the stream sources that have a key."""
         await self._async_load_static()
 
         if self._mqtt_enabled and "mqtt" not in self.hass.config.components:
@@ -924,10 +1014,9 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         else:
             LOGGER.debug("MQTT source disabled")
 
-        if self._aisstream_key:
-            self._aisstream_task = self.config_entry.async_create_background_task(
-                self.hass, self._async_aisstream_loop(), name="ais_tanker_aisstream"
-            )
+        for source in self._sources.values():
+            source.start(self.config_entry)
+        self._update_repairs()
 
     @callback
     def async_stop(self) -> None:
@@ -939,9 +1028,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         if self._push_unsub is not None:
             self._push_unsub()
             self._push_unsub = None
-        if self._aisstream_task is not None:
-            self._aisstream_task.cancel()
-            self._aisstream_task = None
+        for source in self._sources.values():
+            source.stop()
 
     async def async_shutdown(self) -> None:
         """Shutdown the coordinator."""
@@ -967,15 +1055,25 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             self._schedule_push()
 
     @callback
-    def _ingest(self, cache: dict[int, dict[str, Any]], obj: dict[str, Any], now: float) -> bool:
+    def _ingest(
+        self,
+        cache: dict[int, dict[str, Any]],
+        obj: dict[str, Any],
+        now: float,
+        seen: float | None = None,
+        extra: dict[str, Any] | None = None,
+    ) -> bool:
         """Merge one normalized AIS message into the given MMSI cache.
 
+        seen is the receive time reported by the source (default: now), extra
+        holds bookkeeping fields such as the attribution of the data.
         Returns True if the active tanker data may have changed.
         """
         normalized = normalize_local_message(obj)
         if normalized is None:
             return False
         mmsi, fields = normalized
+        seen = now if seen is None else min(seen, now)
 
         shiptype = fields.get("shiptype")
         local = cache is self._local
@@ -992,12 +1090,13 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         if shiptype is not None and not is_tanker_type(shiptype):
             was_active = any(
                 self._is_active(mmsi, source[mmsi])
-                for source in (self._local, self._stream)
+                for source in (self._local, *self._stream_caches.values())
                 if mmsi in source
             )
             previous = self._local.get(mmsi)
             self._local.pop(mmsi, None)
-            self._stream.pop(mmsi, None)
+            for stream_cache in self._stream_caches.values():
+                stream_cache.pop(mmsi, None)
             self._static.pop(mmsi, None)
             self._rejected[mmsi] = now
             if len(self._rejected) > MAX_REJECTED_CACHE:
@@ -1019,10 +1118,18 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             if known is not None:
                 record.update({k: v for k, v in known.items() if k != "ts"})
             cache[mmsi] = record
+        previous_seen = record.get("last_seen")
+        if previous_seen is not None and seen < previous_seen:
+            # Older than what we have (other station, late delivery): keep the
+            # newer position, only fill in static fields
+            for key in ("lat", "lon", "speed", "course", "heading", "status"):
+                fields.pop(key, None)
         record.update(fields)
+        if extra:
+            record.update({key: value for key, value in extra.items() if value is not None})
         if shiptype is not None:
             self._remember_static(mmsi, record, now)
-        record["last_seen"] = now
+        record["last_seen"] = max(seen, previous_seen or seen)
         return self._is_active(mmsi, record)
 
     @callback
@@ -1054,7 +1161,7 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         """Ship type from the record, falling back to the other sources."""
         shiptype = record.get("shiptype")
         if shiptype is None:
-            for source in (self._local, self._stream, self._aishub, self._static):
+            for source in (self._local, *self._stream_caches.values(), self._aishub, self._static):
                 other = source.get(mmsi)
                 if other is not None and other.get("shiptype") is not None:
                     return other.get("shiptype")
@@ -1199,108 +1306,177 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         self.async_update_listeners()
 
     # ------------------------------------------------------------------
-    # aisstream.io websocket (real time push)
+    # Websocket streams (Pelyr, Open Waters AIS, aisstream.io)
     # ------------------------------------------------------------------
-    def _aisstream_subscription(self) -> dict[str, Any]:
-        """Build the aisstream.io subscription message."""
-        boxes: list[list[list[float]]] = [
-            [[zone.lat_min, zone.lon_min], [zone.lat_max, zone.lon_max]]
-            for zone in self._zones
-        ]
-        if not boxes:
-            lat = float(self.hass.config.latitude)
-            lon = float(self.hass.config.longitude)
-            boxes = [
-                [
-                    [max(-90.0, lat - AISSTREAM_DEFAULT_BOX_DEG), max(-180.0, lon - AISSTREAM_DEFAULT_BOX_DEG)],
-                    [min(90.0, lat + AISSTREAM_DEFAULT_BOX_DEG), min(180.0, lon + AISSTREAM_DEFAULT_BOX_DEG)],
-                ]
-            ]
-        return {
-            "APIKey": self._aisstream_key,
-            "BoundingBoxes": boxes,
-            "FilterMessageTypes": list(AISSTREAM_MESSAGE_TYPES),
-        }
+    def _home(self) -> tuple[float, float]:
+        """Home location (zone.home)."""
+        return float(self.hass.config.latitude), float(self.hass.config.longitude)
 
-    async def _async_aisstream_loop(self) -> None:
-        """Keep the aisstream.io websocket connected with backoff."""
-        backoff = float(AISSTREAM_BACKOFF_MIN_SECONDS)
-        while not self._stopped:
-            self._aisstream_status = AISSTREAM_STATUS_CONNECTING
-            connected_at: float | None = None
-            reason = "connection closed"
-            try:
-                async with self._session.ws_connect(
-                    AISSTREAM_URL,
-                    heartbeat=AISSTREAM_HEARTBEAT_SECONDS,
-                    compress=15,
-                ) as ws:
-                    await ws.send_str(json.dumps(self._aisstream_subscription()))
-                    connected_at = time.monotonic()
-                    LOGGER.info("aisstream.io connected, subscription sent")
-                    async for msg in ws:
-                        if msg.type == aiohttp.WSMsgType.BINARY:
-                            self._handle_aisstream_text(
-                                msg.data.decode("utf-8", errors="ignore")
-                            )
-                        elif msg.type == aiohttp.WSMsgType.TEXT:
-                            self._handle_aisstream_text(msg.data)
-                        elif msg.type in (
-                            aiohttp.WSMsgType.CLOSE,
-                            aiohttp.WSMsgType.CLOSING,
-                            aiohttp.WSMsgType.CLOSED,
-                            aiohttp.WSMsgType.ERROR,
-                        ):
-                            break
-                    reason = f"closed by server (code {ws.close_code})"
-            except asyncio.CancelledError:
-                raise
-            except (aiohttp.ClientError, TimeoutError, OSError, ValueError) as err:
-                reason = f"{type(err).__name__}: {err}"
-
-            if self._stopped:
-                return
-            if connected_at is not None and time.monotonic() - connected_at >= AISSTREAM_STABLE_SECONDS:
-                backoff = float(AISSTREAM_BACKOFF_MIN_SECONDS)
-            delay = backoff + random.uniform(0.0, backoff / 2)
-            self._aisstream_status = f"error: {reason}"
-            LOGGER.warning(
-                "aisstream.io disconnected (%s), reconnecting in %.0f s", reason, delay
+    def _stream_boxes(self) -> list[Box]:
+        """Configured zones, or a box around home when no zone is configured."""
+        boxes = [Box(zone.lat_min, zone.lat_max, zone.lon_min, zone.lon_max) for zone in self._zones]
+        if boxes:
+            return boxes
+        lat, lon = self._home()
+        return [
+            Box(
+                max(-90.0, lat - AISSTREAM_DEFAULT_BOX_DEG),
+                min(90.0, lat + AISSTREAM_DEFAULT_BOX_DEG),
+                max(-180.0, lon - AISSTREAM_DEFAULT_BOX_DEG),
+                min(180.0, lon + AISSTREAM_DEFAULT_BOX_DEG),
             )
-            await asyncio.sleep(delay)
-            backoff = min(backoff * 2, float(AISSTREAM_BACKOFF_MAX_SECONDS))
+        ]
+
+    def _aisstream_boxes(self) -> list[Box]:
+        """aisstream.io has no area limit: all zones as configured."""
+        return self._stream_boxes()
+
+    def _openwaters_boxes(self) -> list[Box]:
+        """Zones cut to the Open Waters personal token limit (about 20 x 20 degrees)."""
+        lat, lon = self._home()
+        return fit_boxes(
+            self._stream_boxes(),
+            lat,
+            lon,
+            max_boxes=0,
+            max_area=OPENWATERS_MAX_AREA_SQDEG * OPENWATERS_AREA_HEADROOM,
+            area_fn=box_area_sqdeg,
+        )
+
+    def _pelyr_boxes(self, max_boxes: int, max_area_km2: float) -> list[Box]:
+        """Zones cut to the Pelyr plan limits (Free: 10 boxes, 3.5 million km2)."""
+        lat, lon = self._home()
+        return fit_boxes(
+            self._stream_boxes(),
+            lat,
+            lon,
+            max_boxes=max_boxes,
+            max_area=max_area_km2 * PELYR_AREA_HEADROOM if max_area_km2 > 0 else 0,
+            area_fn=box_area_km2,
+        )
+
+    def _is_classified(self, mmsi: int) -> bool:
+        """True if the ship type of a vessel is known (tanker or not)."""
+        if mmsi in self._rejected or mmsi in self._others:
+            return True
+        record = self._pelyr.get(mmsi) or {}
+        return self._effective_shiptype(mmsi, record) is not None
+
+    def _pelyr_static_candidates(self, limit: int) -> list[int]:
+        """Vessels of unknown type whose static data is asked from Pelyr (rotating)."""
+        return select_static_candidates(
+            self._pelyr, self._pelyr_static_asked, self._is_classified, time.time(), limit
+        )
 
     @callback
-    def _handle_aisstream_text(self, text: str) -> None:
-        """Handle one aisstream.io frame."""
+    def _on_stream_record(
+        self,
+        source: str,
+        message: dict[str, Any],
+        seen: float | None,
+        attribution: str | None,
+        ais_class: str | None,
+    ) -> None:
+        """Merge one message of a stream source."""
         if self._stopped:
             return
-        try:
-            obj = json.loads(text)
-        except ValueError:
+        cache = self._stream_caches.get(source)
+        if cache is None:
             return
-        if not isinstance(obj, dict):
-            return
-        error = obj.get("error") or obj.get("Error")
-        if error:
-            self._aisstream_status = f"error: {error}"
-            LOGGER.warning("aisstream.io error: %s", error)
-            return
-        self._aisstream_status = AISSTREAM_STATUS_CONNECTED
-        now = time.time()
-        self._aisstream_last_message = now
-        converted = convert_aisstream_message(obj)
-        if converted is None:
-            return
-        self._aisstream_messages_total += 1
-        if self._ingest(self._stream, converted, now):
+        extra: dict[str, Any] = {"attribution": attribution, "ais_class": ais_class}
+        if self._ingest(cache, message, time.time(), seen=seen, extra=extra):
             self._schedule_push()
+
+    @callback
+    def _on_stream_state(self, _source: str) -> None:
+        """A stream source ended, failed for good or recovered."""
+        if not self._stopped:
+            self._update_repairs()
+
+    def _wanted_issues(self) -> dict[str, tuple[ir.IssueSeverity, str, dict[str, str]]]:
+        """Repair issues that should exist now: {issue_id: (severity, key, placeholders)}."""
+        wanted: dict[str, tuple[ir.IssueSeverity, str, dict[str, str]]] = {}
+        aisstream = self._sources[SOURCE_AISSTREAM]
+        replacement = bool(self._pelyr_key or self._openwaters_token)
+        if self._aisstream_key:
+            if aisstream.ended or aisstream.state == STREAM_STATE_ENDED:
+                wanted[ISSUE_AISSTREAM_ENDED] = (ir.IssueSeverity.WARNING, ISSUE_AISSTREAM_ENDED, {})
+            elif not replacement:
+                wanted[ISSUE_AISSTREAM_SHUTDOWN] = (ir.IssueSeverity.WARNING, ISSUE_AISSTREAM_SHUTDOWN, {})
+        for source_id, source in self._sources.items():
+            if source.state != STREAM_STATE_ERROR or source.failure is None:
+                continue
+            if source.failure == FAILURE_AUTH:
+                key = "stream_auth_failed"
+            elif source.failure == FAILURE_GAVE_UP:
+                key = "stream_gave_up"
+            else:
+                key = "stream_subscription_failed"
+            wanted[ISSUE_STREAM_FAILED.format(source=source_id)] = (
+                ir.IssueSeverity.ERROR,
+                key,
+                {"source": source.name},
+            )
+        return wanted
+
+    @callback
+    def _update_repairs(self) -> None:
+        """Create or remove the repair issues of the stream sources."""
+        wanted = self._wanted_issues()
+        if self._issues is None:
+            # First run: remove issues of a previous start that no longer apply
+            known = {ISSUE_AISSTREAM_SHUTDOWN, ISSUE_AISSTREAM_ENDED}
+            known.update(ISSUE_STREAM_FAILED.format(source=source) for source in STREAM_SOURCES)
+            for issue_id in known - set(wanted):
+                ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+            self._issues = set()
+        for issue_id in self._issues - set(wanted):
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
+        for issue_id, (severity, key, placeholders) in wanted.items():
+            if issue_id in self._issues:
+                continue
+            ir.async_create_issue(
+                self.hass,
+                DOMAIN,
+                issue_id,
+                is_fixable=False,
+                is_persistent=False,
+                severity=severity,
+                translation_key=key,
+                translation_placeholders=placeholders or None,
+                learn_more_url=DOCS_DATA_SOURCES_URL,
+            )
+        self._issues = set(wanted)
+
+    def _source_notice(self, vessel_count: int) -> str | None:
+        """Hint for the card instead of an empty map without explanation."""
+        aisstream = self._sources[SOURCE_AISSTREAM]
+        others_connected = any(
+            source.state == STREAM_STATE_CONNECTED
+            for source_id, source in self._sources.items()
+            if source_id != SOURCE_AISSTREAM
+        )
+        replacement = bool(self._pelyr_key or self._openwaters_token)
+        if self._aisstream_key and aisstream.state == STREAM_STATE_ENDED and not others_connected:
+            return "aisstream_ended"
+        if self._aisstream_key and not replacement:
+            return "aisstream_ending"
+        if vessel_count == 0 and any(
+            source.state == STREAM_STATE_ERROR for source in self._sources.values()
+        ):
+            return "stream_error"
+        return None
 
     # ------------------------------------------------------------------
     # Polling (housekeeping + AISHub)
     # ------------------------------------------------------------------
     async def _async_update_data(self) -> AisTankerData:
         """Poll AISHub when due and rebuild the snapshot."""
+        ended = False
+        for source in self._sources.values():
+            ended = source.check_end() or ended
+        if ended:
+            self._update_repairs()
         await self._async_poll_aishub()
         return self._build_snapshot()
 
@@ -1414,8 +1590,9 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         cutoff = now - self._stale_seconds
         for mmsi in [m for m, r in self._local.items() if r.get("last_seen", 0.0) < cutoff]:
             del self._local[mmsi]
-        for mmsi in [m for m, r in self._stream.items() if r.get("last_seen", 0.0) < cutoff]:
-            del self._stream[mmsi]
+        for cache in self._stream_caches.values():
+            for mmsi in [m for m, r in cache.items() if r.get("last_seen", 0.0) < cutoff]:
+                del cache[mmsi]
         for mmsi in [m for m, r in self._aishub.items() if r.get("last_seen", 0.0) < cutoff]:
             del self._aishub[mmsi]
         for mmsi in [m for m, r in self._others.items() if r.get("last_seen", 0.0) < cutoff]:
@@ -1501,9 +1678,21 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             "distance_km": distance_km,
             "bearing_deg": bearing_deg,
             "source": source,
+            "attribution": rec.get("attribution") or self._default_attribution(source),
             "last_seen": dt_util.utc_from_timestamp(last_seen).isoformat(),
             "zones": zones_containing(self._zones, lat, lon),
         }
+
+    @staticmethod
+    def _default_attribution(source: str) -> str | None:
+        """Credit line for sources without their own attribution."""
+        if source == SOURCE_AISHUB:
+            return "Data: AISHub contributors (aishub.net)"
+        if source == SOURCE_OPENWATERS:
+            return OPENWATERS_ATTRIBUTION
+        if source == SOURCE_PELYR:
+            return "AIS data from Pelyr (pelyr.com), Pelyr Data Licence 2.0"
+        return None
 
     @staticmethod
     def _build_other_vessel(
@@ -1559,30 +1748,55 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         vessels: dict[int, dict[str, Any]] = {}
         pending: set[int] = set()
 
-        # Priority: local SDR, then aisstream.io. Lower priority sources
-        # only fill fields that the preferred source does not have yet.
-        push_sources: tuple[tuple[str, dict[int, dict[str, Any]], tuple[dict[int, dict[str, Any]], ...]], ...] = (
-            (SOURCE_LOCAL, self._local, (self._aishub, self._stream)),
-            (SOURCE_AISSTREAM, self._stream, (self._aishub,)),
-        )
-        for source, cache, fallbacks in push_sources:
-            for mmsi, record in cache.items():
-                if mmsi in vessels:
-                    continue
-                shiptype = self._effective_shiptype(mmsi, record)
-                if shiptype is None:
-                    pending.add(mmsi)
-                    continue
-                if not is_tanker_type(shiptype) or "lat" not in record or "lon" not in record:
-                    continue
-                pending.discard(mmsi)
-                merged: dict[str, Any] = {}
-                for fallback in fallbacks:
-                    if mmsi in fallback:
-                        merged.update(fallback[mmsi])
-                merged.update(record)
-                merged["shiptype"] = shiptype
-                vessels[mmsi] = self._build_vessel(mmsi, merged, source, home_lat, home_lon)
+        # The local SDR has priority. Between the stream sources (Pelyr, Open
+        # Waters, aisstream.io) the newest position wins. Other sources only
+        # fill fields that the chosen record does not have.
+        stream_caches = tuple(self._stream_caches.items())
+        for mmsi, record in self._local.items():
+            shiptype = self._effective_shiptype(mmsi, record)
+            if shiptype is None:
+                pending.add(mmsi)
+                continue
+            if not is_tanker_type(shiptype) or "lat" not in record or "lon" not in record:
+                continue
+            merged: dict[str, Any] = {}
+            if mmsi in self._aishub:
+                merged.update(self._aishub[mmsi])
+            for _, cache in sorted(
+                ((s, c) for s, c in stream_caches if mmsi in c),
+                key=lambda item: item[1][mmsi].get("last_seen", 0.0),
+            ):
+                merged.update(cache[mmsi])
+            merged.pop("attribution", None)
+            merged.update(record)
+            merged["shiptype"] = shiptype
+            vessels[mmsi] = self._build_vessel(mmsi, merged, SOURCE_LOCAL, home_lat, home_lon)
+
+        stream_mmsi: set[int] = set()
+        for _, cache in stream_caches:
+            stream_mmsi.update(cache)
+        for mmsi in stream_mmsi - set(vessels):
+            records = sorted(
+                ((source, cache[mmsi]) for source, cache in stream_caches if mmsi in cache),
+                key=lambda item: item[1].get("last_seen", 0.0),
+            )
+            with_position = [item for item in records if "lat" in item[1] and "lon" in item[1]]
+            primary_source, primary = with_position[-1] if with_position else records[-1]
+            shiptype = self._effective_shiptype(mmsi, primary)
+            if shiptype is None:
+                pending.add(mmsi)
+                continue
+            if not is_tanker_type(shiptype) or "lat" not in primary or "lon" not in primary:
+                continue
+            pending.discard(mmsi)
+            merged = {}
+            if mmsi in self._aishub:
+                merged.update(self._aishub[mmsi])
+            for _, other in records:
+                merged.update(other)
+            merged.update(primary)
+            merged["shiptype"] = shiptype
+            vessels[mmsi] = self._build_vessel(mmsi, merged, primary_source, home_lat, home_lon)
 
         for mmsi, record in self._aishub.items():
             if mmsi in vessels:
@@ -1632,6 +1846,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         )
         tracked = [vessel["mmsi"] for vessel in ordered[: self._max_tracked]]
         self._detect_zone_transitions(vessels)
+        aisstream = self._sources[SOURCE_AISSTREAM]
+        aisstream_status = aisstream.as_dict()
 
         return AisTankerData(
             vessels=ordered,
@@ -1639,6 +1855,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             tracked_mmsi=tracked,
             local_count=sum(1 for v in ordered if v["source"] == SOURCE_LOCAL),
             aisstream_count=sum(1 for v in ordered if v["source"] == SOURCE_AISSTREAM),
+            pelyr_count=sum(1 for v in ordered if v["source"] == SOURCE_PELYR),
+            openwaters_count=sum(1 for v in ordered if v["source"] == SOURCE_OPENWATERS),
             aishub_count=sum(1 for v in ordered if v["source"] == SOURCE_AISHUB),
             demo_count=sum(1 for v in ordered if v["source"] == SOURCE_DEMO),
             pending_count=len(pending - set(vessels)),
@@ -1656,14 +1874,25 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
                 if self._mqtt_last_message is not None
                 else None
             ),
-            aisstream_status=self._aisstream_status,
-            aisstream_messages_total=self._aisstream_messages_total,
-            aisstream_last_message=(
-                dt_util.utc_from_timestamp(self._aisstream_last_message).isoformat()
-                if self._aisstream_last_message is not None
-                else None
-            ),
+            aisstream_status=aisstream.state,
+            aisstream_messages_total=aisstream.messages_total,
+            aisstream_last_message=aisstream_status["last_message"],
+            sources={source_id: self._sources[source_id].as_dict() for source_id in STREAM_SOURCES},
+            attributions=self._attributions(ordered),
+            source_notice=self._source_notice(len(ordered)),
         )
+
+    def _attributions(self, vessels: list[dict[str, Any]]) -> list[str]:
+        """Credit lines for the data on the map (Pelyr requires its credit)."""
+        lines: list[str] = []
+        pelyr = self._sources[SOURCE_PELYR]
+        if isinstance(pelyr, PelyrSource) and pelyr.state == STREAM_STATE_CONNECTED:
+            lines.extend(pelyr.attributions)
+        for vessel in vessels:
+            text = vessel.get("attribution")
+            if text and text not in lines:
+                lines.append(text)
+        return lines
 
     # ------------------------------------------------------------------
     # Zone events

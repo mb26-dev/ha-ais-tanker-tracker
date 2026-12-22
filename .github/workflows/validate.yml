@@ -17,6 +17,15 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - uses: home-assistant/actions/hassfest@master
+      - name: Brand images as strict as the HACS default check
+        run: |
+          set -o pipefail
+          docker run --rm -v "$PWD:/github/workspace" ghcr.io/home-assistant/hassfest:latest \
+            --integration-path /github/workspace/custom_components/ais_tanker 2>&1 | tee hassfest.log
+          if grep -q "\[BRAND_IMAGES\]" hassfest.log; then
+            echo "::error::hassfest reports brand image warnings; the HACS default check rejects them"
+            exit 1
+          fi
 
   hacs:
     name: HACS
