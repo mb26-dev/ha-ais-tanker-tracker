@@ -34,6 +34,8 @@ from .const import (
     CONF_ENABLE_MQTT,
     CONF_MAX_TRACKED_VESSELS,
     CONF_MQTT_TOPIC,
+    CONF_OPENWATERS_TOKEN,
+    CONF_PELYR_API_KEY,
     CONF_STALE_TIMEOUT_MINUTES,
     CONF_TRACKER_MIN_WRITE_SECONDS,
     DEFAULT_OPTIONS,
@@ -62,6 +64,13 @@ def _valid_subscribe_topic(topic: str) -> bool:
     return True
 
 
+def _valid_key(value: str) -> bool:
+    """API keys / tokens: empty, or printable characters without spaces."""
+    if not value:
+        return True
+    return len(value) <= 512 and all(33 <= ord(char) <= 126 for char in value)
+
+
 def _build_schema(values: Mapping[str, Any]) -> vol.Schema:
     """Build the form schema prefilled with the given values."""
     return vol.Schema(
@@ -73,6 +82,14 @@ def _build_schema(values: Mapping[str, Any]) -> vol.Schema:
                 CONF_MQTT_TOPIC,
                 description={"suggested_value": values[CONF_MQTT_TOPIC]},
             ): TextSelector(),
+            vol.Optional(
+                CONF_PELYR_API_KEY,
+                description={"suggested_value": values[CONF_PELYR_API_KEY]},
+            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
+            vol.Optional(
+                CONF_OPENWATERS_TOKEN,
+                description={"suggested_value": values[CONF_OPENWATERS_TOKEN]},
+            ): TextSelector(TextSelectorConfig(type=TextSelectorType.PASSWORD)),
             vol.Optional(
                 CONF_AISSTREAM_API_KEY,
                 description={"suggested_value": values[CONF_AISSTREAM_API_KEY]},
@@ -147,6 +164,8 @@ def _validate_input(user_input: Mapping[str, Any]) -> tuple[dict[str, Any], dict
         CONF_ENABLE_MQTT: bool(user_input.get(CONF_ENABLE_MQTT, False)),
         CONF_MQTT_TOPIC: str(user_input.get(CONF_MQTT_TOPIC) or "").strip(),
         CONF_AISSTREAM_API_KEY: str(user_input.get(CONF_AISSTREAM_API_KEY) or "").strip(),
+        CONF_PELYR_API_KEY: str(user_input.get(CONF_PELYR_API_KEY) or "").strip(),
+        CONF_OPENWATERS_TOKEN: str(user_input.get(CONF_OPENWATERS_TOKEN) or "").strip(),
         CONF_AISHUB_API_KEY: str(user_input.get(CONF_AISHUB_API_KEY) or "").strip(),
         CONF_AISHUB_ZONES: str(user_input.get(CONF_AISHUB_ZONES) or "").strip(),
         CONF_AISHUB_SCAN_INTERVAL: int(
@@ -169,6 +188,13 @@ def _validate_input(user_input: Mapping[str, Any]) -> tuple[dict[str, Any], dict
     if cleaned[CONF_ENABLE_MQTT] and not _valid_subscribe_topic(cleaned[CONF_MQTT_TOPIC]):
         errors[CONF_MQTT_TOPIC] = "invalid_topic"
 
+    for key in (CONF_PELYR_API_KEY, CONF_OPENWATERS_TOKEN, CONF_AISSTREAM_API_KEY):
+        if not _valid_key(cleaned[key]):
+            errors[key] = "invalid_key"
+    pelyr_key = cleaned[CONF_PELYR_API_KEY]
+    if pelyr_key and CONF_PELYR_API_KEY not in errors and not pelyr_key.startswith("pk_"):
+        errors[CONF_PELYR_API_KEY] = "invalid_pelyr_key"
+
     try:
         parse_zones(cleaned[CONF_AISHUB_ZONES])
     except ValueError:
@@ -186,6 +212,8 @@ def _validate_input(user_input: Mapping[str, Any]) -> tuple[dict[str, Any], dict
 
     if not (
         cleaned[CONF_ENABLE_MQTT]
+        or cleaned[CONF_PELYR_API_KEY]
+        or cleaned[CONF_OPENWATERS_TOKEN]
         or cleaned[CONF_AISSTREAM_API_KEY]
         or cleaned[CONF_AISHUB_API_KEY]
         or cleaned[CONF_ENABLE_DEMO_VESSELS]
