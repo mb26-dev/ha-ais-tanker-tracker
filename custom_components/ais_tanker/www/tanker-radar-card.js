@@ -10,7 +10,7 @@
  * (www/leaflet/, unmodified, BSD-2-Clause), no CDN or internet access needed.
  */
 
-const TRC_VERSION = "1.3.1";
+const TRC_VERSION = "1.4.0";
 
 /* Base URL of this module, so the bundled Leaflet is loaded from the same static path */
 const TRC_BASE_URL = (() => {
@@ -78,9 +78,27 @@ const TRC_LOAD_COLORS = {
 
 const TRC_SOURCES = {
   local_sdr: { label: "LIVE RF", short: "RF", color: "#22d3ee" },
+  pelyr: { label: "PELYR", short: "PLR", color: "#34d399" },
+  open_waters: { label: "OPEN WATERS", short: "OW", color: "#38bdf8" },
   aisstream: { label: "AISSTREAM", short: "NET", color: "#60a5fa" },
   aishub: { label: "AISHUB", short: "HUB", color: "#a78bfa" },
   demo: { label: "DEMO", short: "DEMO", color: "#94a3b8" },
+};
+
+/* Stream sources shown in the HUD (order) and their feed labels */
+const TRC_STREAM_FEEDS = [
+  { key: "pelyr", label: "PELYR", name: "Pelyr" },
+  { key: "open_waters", label: "OW", name: "Open Waters" },
+  { key: "aisstream", label: "AISSTREAM", name: "aisstream.io" },
+];
+
+/* Hints shown on the map when data is missing (attribute source_notice) */
+const TRC_NOTICES = {
+  aisstream_ended:
+    "aisstream.io was switched off on 31 December 2026. Add a Pelyr key or an Open Waters token in the integration options to see tankers from the global network again.",
+  aisstream_ending:
+    "aisstream.io stops on 31 December 2026. Add a Pelyr key or an Open Waters token in the integration options to keep the global network.",
+  stream_error: "No AIS data: a stream source reports an error. See Settings \u2192 Repairs.",
 };
 
 /* Maritime Identification Digits (first 3 digits of a ship MMSI) */
@@ -687,9 +705,20 @@ const TRC_STYLE = `
   .cell .k { font-size: 9.5px; color: #7f8ea3; text-transform: uppercase; letter-spacing: 0.6px; }
   .cell .v { font-size: 13px; font-weight: 800; color: #f1f5f9; margin-top: 2px; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
   .cell.wide { grid-column: 1 / -1; }
+  .cell .v.src-v { font-size: 11px; font-weight: 600; color: #cbd5e1; }
   .error {
     position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); z-index: 900; padding: 14px 18px; border-radius: 10px;
     color: #fca5a5; text-align: center; max-width: 80%;
+  }
+  .notice {
+    position: absolute; left: 50%; top: calc(var(--trc-hud-h, 90px) + 18px); transform: translateX(-50%); z-index: 805;
+    display: flex; align-items: flex-start; gap: 8px; max-width: min(560px, calc(100% - 24px)); padding: 8px 10px 8px 12px;
+    border-radius: 10px; color: #fde68a; font-size: 12px; line-height: 1.35; border: 1px solid rgba(251, 191, 36, 0.45);
+  }
+  .notice span { flex: 1 1 auto; }
+  .notice button {
+    flex: 0 0 auto; cursor: pointer; width: 22px; height: 22px; border-radius: 6px; font: inherit; font-size: 12px;
+    background: rgba(255, 255, 255, 0.06); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3);
   }
   .hidden { display: none !important; }
   @keyframes livePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } }
@@ -865,6 +894,7 @@ class TankerRadarCard extends HTMLElement {
             </div>
             <div class="strip" data-k="strip"></div>
           </div>
+          <div class="notice glass hidden" data-k="notice"><span data-k="notice-text"></span><button data-k="notice-close" title="Hide">&#10005;</button></div>
           <div class="error glass hidden" data-k="error"></div>
         </div>
       </ha-card>`;
@@ -884,6 +914,10 @@ class TankerRadarCard extends HTMLElement {
       <button class="chip gold" data-toggle="rings">Show Radar Rings</button>
       <button class="chip others" data-toggle="others" title="Ferries, cargo ships, fishing boats and yachts heard by your own SDR">Other Vessels</button>`;
 
+    this._el["notice-close"].addEventListener("click", () => {
+      this._noticeHidden = this._noticeCode;
+      this._el.notice.classList.add("hidden");
+    });
     this._el.regions.addEventListener("click", (ev) => {
       const btn = ev.target.closest("[data-region]");
       if (btn) this._jump(btn.dataset.region);
@@ -1273,7 +1307,11 @@ class TankerRadarCard extends HTMLElement {
   _renderHud(st, attrs) {
     const total = this._vessels.length;
     const local = trcNum(attrs.local_sdr_count) || 0;
-    const global = (trcNum(attrs.aisstream_count) || 0) + (trcNum(attrs.aishub_count) || 0);
+    const global =
+      (trcNum(attrs.pelyr_count) || 0) +
+      (trcNum(attrs.open_waters_count) || 0) +
+      (trcNum(attrs.aisstream_count) || 0) +
+      (trcNum(attrs.aishub_count) || 0);
     const laden = this._vessels.filter((v) => v.load_status === "Laden").length;
     const ballast = this._vessels.filter((v) => v.load_status === "Ballast").length;
     const totalText = attrs.vessels_truncated ? `${total}+` : `${total}`;
@@ -1289,15 +1327,48 @@ class TankerRadarCard extends HTMLElement {
     const feed = (label, cls, title) => `<span class="feed ${cls}" title="${trcEsc(title)}"><b></b>${label}</span>`;
     const mqttLast = attrs.mqtt_last_message ? Date.parse(attrs.mqtt_last_message) : NaN;
     const rfCls = !attrs.mqtt_enabled ? "" : Number.isFinite(mqttLast) && Date.now() - mqttLast < 300000 ? "on" : "warn";
-    const streamStatus = String(attrs.aisstream_status || "disabled");
-    const streamCls = streamStatus === "connected" ? "on" : streamStatus === "disabled" ? "" : streamStatus.startsWith("error") ? "err" : "warn";
+    const sources = attrs.sources && typeof attrs.sources === "object" ? attrs.sources : {};
+    const streamFeeds = TRC_STREAM_FEEDS.map((f) => {
+      const info = sources[f.key] && typeof sources[f.key] === "object" ? sources[f.key] : null;
+      const state = String((info && info.state) || (f.key === "aisstream" ? attrs.aisstream_status || "disabled" : "disabled"));
+      if (state === "disabled") return "";
+      const cls = state === "connected" ? "on" : state === "ended" ? "" : state.startsWith("error") ? "err" : "warn";
+      const detail = info && info.detail ? ` (${info.detail})` : "";
+      return feed(f.label, cls, `${f.name}: ${state}${detail}`);
+    }).join("");
     const hubStatus = String(attrs.aishub_status || "disabled");
     const hubCls = hubStatus === "ok" ? "on" : hubStatus === "disabled" ? "" : hubStatus === "rate_limited" || hubStatus === "pending" ? "warn" : "err";
     this._el.feeds.innerHTML =
       feed("RF", rfCls, `Local SDR: ${attrs.mqtt_enabled ? "enabled" : "disabled"}`) +
-      feed("AISSTREAM", streamCls, `aisstream.io: ${streamStatus}`) +
+      streamFeeds +
       feed("AISHUB", hubCls, `AISHub: ${hubStatus}`);
+    this._renderNotice(attrs);
+    this._renderAttribution(attrs);
     this._updateLive();
+  }
+
+  _renderNotice(attrs) {
+    const code = typeof attrs.source_notice === "string" ? attrs.source_notice : null;
+    const text = code && Object.prototype.hasOwnProperty.call(TRC_NOTICES, code) ? TRC_NOTICES[code] : null;
+    this._noticeCode = code;
+    if (!text || this._noticeHidden === code) {
+      this._el.notice.classList.add("hidden");
+      return;
+    }
+    this._el["notice-text"].textContent = text;
+    this._el.notice.classList.remove("hidden");
+  }
+
+  _renderAttribution(attrs) {
+    if (!this._map || !this._map.attributionControl) return;
+    const lines = Array.isArray(attrs.attributions)
+      ? attrs.attributions.filter((t) => typeof t === "string" && t).slice(0, 6)
+      : [];
+    const html = lines.map((t) => trcEsc(t)).join(" &middot; ");
+    if (html === this._dataAttribution) return;
+    if (this._dataAttribution) this._map.attributionControl.removeAttribution(this._dataAttribution);
+    if (html) this._map.attributionControl.addAttribution(html);
+    this._dataAttribution = html;
   }
 
   _updateLive() {
@@ -1575,6 +1646,7 @@ class TankerRadarCard extends HTMLElement {
           <div class="cell"><div class="k">Bearing</div><div class="v" data-f="bearing"></div></div>
           <div class="cell"><div class="k">Position</div><div class="v" data-f="pos"></div></div>
           <div class="cell"><div class="k">Last Seen</div><div class="v" data-f="seen"></div></div>
+          <div class="cell wide"><div class="k">Data Source</div><div class="v src-v" data-f="source"></div></div>
         </div>`;
       requestAnimationFrame(() => box.classList.add("open"));
     } else {
@@ -1649,6 +1721,9 @@ class TankerRadarCard extends HTMLElement {
       f("bearing").textContent = brg === null ? "--" : `${brg.toFixed(0)}${TRC_DEG} ${trcCompassPoint(brg)}`;
     }
     f("pos").textContent = trcNum(v.lat) === null ? "--" : `${Number(v.lat).toFixed(4)}, ${Number(v.lon).toFixed(4)}`;
+    const sourceName = (TRC_STREAM_FEEDS.find((x) => x.key === v.source) || {}).name;
+    const sourceLabel = v.source === "local_sdr" ? "Own receiver (local SDR)" : v.source === "aishub" ? "AISHub" : v.source === "demo" ? "Demo" : sourceName || String(v.source || "--");
+    f("source").textContent = v.attribution ? `${sourceLabel} \u2013 ${v.attribution}` : sourceLabel;
     const seen = f("seen");
     seen.dataset.iso = v.last_seen || "";
     seen.textContent = trcRelTime(v.last_seen);
