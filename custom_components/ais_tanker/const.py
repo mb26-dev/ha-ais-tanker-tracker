@@ -13,7 +13,7 @@ CARD_FILENAME: Final = "tanker-radar-card.js"
 CARD_URL_BASE: Final = "/ais_tanker_static"
 
 DEFAULT_TITLE: Final = "AIS Tanker Tracker"
-INTEGRATION_VERSION: Final = "1.3.1"
+INTEGRATION_VERSION: Final = "1.4.0"
 
 # ---------------------------------------------------------------------------
 # Config / options keys
@@ -22,6 +22,8 @@ CONF_ENABLE_MQTT: Final = "enable_mqtt"
 CONF_MQTT_TOPIC: Final = "mqtt_topic"
 CONF_AISHUB_API_KEY: Final = "aishub_api_key"
 CONF_AISSTREAM_API_KEY: Final = "aisstream_api_key"
+CONF_PELYR_API_KEY: Final = "pelyr_api_key"
+CONF_OPENWATERS_TOKEN: Final = "openwaters_token"
 CONF_AISHUB_ZONES: Final = "aishub_zones"
 CONF_AISHUB_SCAN_INTERVAL: Final = "aishub_scan_interval"
 CONF_STALE_TIMEOUT_MINUTES: Final = "stale_timeout_minutes"
@@ -33,6 +35,8 @@ DEFAULT_ENABLE_MQTT: Final = True
 DEFAULT_MQTT_TOPIC: Final = "ais/#"
 DEFAULT_AISHUB_API_KEY: Final = ""
 DEFAULT_AISSTREAM_API_KEY: Final = ""
+DEFAULT_PELYR_API_KEY: Final = ""
+DEFAULT_OPENWATERS_TOKEN: Final = ""
 DEFAULT_AISHUB_ZONES: Final = ""
 DEFAULT_AISHUB_SCAN_INTERVAL: Final = 90
 DEFAULT_STALE_TIMEOUT_MINUTES: Final = 30
@@ -46,6 +50,8 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_MQTT_TOPIC: DEFAULT_MQTT_TOPIC,
     CONF_AISHUB_API_KEY: DEFAULT_AISHUB_API_KEY,
     CONF_AISSTREAM_API_KEY: DEFAULT_AISSTREAM_API_KEY,
+    CONF_PELYR_API_KEY: DEFAULT_PELYR_API_KEY,
+    CONF_OPENWATERS_TOKEN: DEFAULT_OPENWATERS_TOKEN,
     CONF_AISHUB_ZONES: DEFAULT_AISHUB_ZONES,
     CONF_AISHUB_SCAN_INTERVAL: DEFAULT_AISHUB_SCAN_INTERVAL,
     CONF_STALE_TIMEOUT_MINUTES: DEFAULT_STALE_TIMEOUT_MINUTES,
@@ -79,10 +85,6 @@ AISHUB_STATUS_PENDING: Final = "pending"
 # aisstream.io (websocket, real time)
 # ---------------------------------------------------------------------------
 AISSTREAM_URL: Final = "wss://stream.aisstream.io/v0/stream"
-AISSTREAM_HEARTBEAT_SECONDS: Final = 30
-AISSTREAM_BACKOFF_MIN_SECONDS: Final = 5
-AISSTREAM_BACKOFF_MAX_SECONDS: Final = 300
-AISSTREAM_STABLE_SECONDS: Final = 60
 AISSTREAM_DEFAULT_BOX_DEG: Final = 3.0
 AISSTREAM_MESSAGE_TYPES: Final[tuple[str, ...]] = (
     "PositionReport",
@@ -92,9 +94,83 @@ AISSTREAM_MESSAGE_TYPES: Final[tuple[str, ...]] = (
     "StaticDataReport",
 )
 
-AISSTREAM_STATUS_DISABLED: Final = "disabled"
-AISSTREAM_STATUS_CONNECTING: Final = "connecting"
-AISSTREAM_STATUS_CONNECTED: Final = "connected"
+# aisstream.io switches the free stream off on 31 December 2026; existing keys
+# stop working. From this moment (UTC) the integration no longer connects.
+AISSTREAM_END_TIMESTAMP: Final = 1798761600.0  # 2027-01-01T00:00:00Z
+AISSTREAM_END_DATE: Final = "31 December 2026"
+# Consecutive failed connects (no message received) after which aisstream.io
+# is given up until the next reload, instead of reconnecting forever
+AISSTREAM_MAX_FAILED_CONNECTS: Final = 20
+
+# ---------------------------------------------------------------------------
+# Stream sources: common states
+# ---------------------------------------------------------------------------
+STREAM_STATE_DISABLED: Final = "disabled"
+STREAM_STATE_CONNECTING: Final = "connecting"
+STREAM_STATE_CONNECTED: Final = "connected"
+STREAM_STATE_ENDED: Final = "ended"
+STREAM_STATE_ERROR: Final = "error"
+STREAM_STATES: Final[tuple[str, ...]] = (
+    STREAM_STATE_DISABLED,
+    STREAM_STATE_CONNECTING,
+    STREAM_STATE_CONNECTED,
+    STREAM_STATE_ENDED,
+    STREAM_STATE_ERROR,
+)
+# Kept for compatibility (older names of the aisstream.io states)
+AISSTREAM_STATUS_DISABLED: Final = STREAM_STATE_DISABLED
+AISSTREAM_STATUS_CONNECTING: Final = STREAM_STATE_CONNECTING
+AISSTREAM_STATUS_CONNECTED: Final = STREAM_STATE_CONNECTED
+
+STREAM_BACKOFF_MIN_SECONDS: Final = 5
+STREAM_BACKOFF_MAX_SECONDS: Final = 300
+STREAM_STABLE_SECONDS: Final = 60
+STREAM_HEARTBEAT_SECONDS: Final = 30
+
+# ---------------------------------------------------------------------------
+# Pelyr (wss://stream.pelyr.com/v1/stream)
+# ---------------------------------------------------------------------------
+PELYR_URL: Final = "wss://stream.pelyr.com/v1/stream"
+PELYR_NAME: Final = "Pelyr"
+PELYR_WELCOME_TIMEOUT_SECONDS: Final = 10
+PELYR_POSITION_SUB_ID: Final = "positions"
+PELYR_STATIC_SUB_ID: Final = "static"
+PELYR_POSITION_MSG_TYPES: Final[tuple[int, ...]] = (1, 2, 3, 18, 19)
+PELYR_STATIC_MSG_TYPES: Final[tuple[int, ...]] = (5, 24)
+# Free plan defaults (the welcome frame has the real values, 0 = unlimited)
+PELYR_DEFAULT_MAX_BOXES: Final = 10
+PELYR_DEFAULT_MAX_AREA_KM2: Final = 3_500_000.0
+PELYR_DEFAULT_MAX_MMSI: Final = 50
+# Keep a little head room below the area limit (rounding on the server)
+PELYR_AREA_HEADROOM: Final = 0.97
+# Static data rotation: how often the MMSI list is updated, how long one MMSI
+# stays in the list (type 5 is sent every 6 minutes), and when a vessel that
+# did not answer may be asked again
+PELYR_STATIC_UPDATE_SECONDS: Final = 120
+PELYR_STATIC_HOLD_SECONDS: Final = 15 * 60
+PELYR_STATIC_RETRY_SECONDS: Final = 6 * 3600
+# Close codes (see the Pelyr protocol reference)
+PELYR_CLOSE_TOO_MANY_CONNECTIONS: Final = 4005
+PELYR_CLOSE_KEY_REVOKED: Final = 4011
+PELYR_CLOSE_SERVER_RESTART: Final = 4012
+PELYR_CLOSE_SUBSCRIPTION_TOO_LARGE: Final = 4014
+PELYR_RESTART_DELAY_MIN_SECONDS: Final = 5
+PELYR_RESTART_DELAY_MAX_SECONDS: Final = 30
+PELYR_TOO_MANY_CONNECTIONS_DELAY_SECONDS: Final = 120
+PELYR_ATTRIBUTION_FALLBACK: Final = "AIS data from Pelyr (pelyr.com), Pelyr Data Licence 2.0"
+
+# ---------------------------------------------------------------------------
+# Open Waters AIS (aisstream.io compatible endpoint)
+# ---------------------------------------------------------------------------
+OPENWATERS_URL: Final = "wss://ais.openwaters.io/v0/stream"
+OPENWATERS_NAME: Final = "Open Waters"
+# Personal token: about 20 x 20 degrees (400 square degrees) per stream
+OPENWATERS_MAX_AREA_SQDEG: Final = 400.0
+OPENWATERS_AREA_HEADROOM: Final = 0.98
+OPENWATERS_ATTRIBUTION: Final = (
+    "AIS data from Open Waters AIS (openwaters.io/ais): open government feeds and "
+    "volunteer receivers, licence per source"
+)
 
 # Shared key in hass.data to keep the AISHub rate limit across reloads
 DATA_AISHUB_LAST_REQUEST: Final = "aishub_last_request_monotonic"
@@ -171,6 +247,21 @@ SOURCE_LOCAL: Final = "local_sdr"
 SOURCE_AISSTREAM: Final = "aisstream"
 SOURCE_AISHUB: Final = "aishub"
 SOURCE_DEMO: Final = "demo"
+SOURCE_PELYR: Final = "pelyr"
+SOURCE_OPENWATERS: Final = "open_waters"
+# Stream sources in display order
+STREAM_SOURCES: Final[tuple[str, ...]] = (SOURCE_PELYR, SOURCE_OPENWATERS, SOURCE_AISSTREAM)
+STREAM_SOURCE_NAMES: Final[dict[str, str]] = {
+    SOURCE_PELYR: PELYR_NAME,
+    SOURCE_OPENWATERS: OPENWATERS_NAME,
+    SOURCE_AISSTREAM: "aisstream.io",
+}
+
+# Repair issues
+ISSUE_AISSTREAM_SHUTDOWN: Final = "aisstream_shutdown"
+ISSUE_AISSTREAM_ENDED: Final = "aisstream_ended"
+ISSUE_STREAM_FAILED: Final = "stream_failed_{source}"
+DOCS_DATA_SOURCES_URL: Final = "https://github.com/mb26-dev/ha-ais-tanker-tracker#data-sources"
 
 # ---------------------------------------------------------------------------
 # AIS semantics
