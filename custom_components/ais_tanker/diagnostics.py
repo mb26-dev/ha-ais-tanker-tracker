@@ -20,6 +20,7 @@ from .const import (
     CONF_AISSTREAM_API_KEY,
     CONF_OPENWATERS_TOKEN,
     CONF_PELYR_API_KEY,
+    CONF_WATCHLIST,
     INTEGRATION_VERSION,
     SOURCE_PELYR,
 )
@@ -31,6 +32,8 @@ TO_REDACT_OPTIONS = {
     CONF_PELYR_API_KEY,
     CONF_OPENWATERS_TOKEN,
     CONF_AISHUB_ZONES,
+    # May hold the user's own boat, whose position gives the home away
+    CONF_WATCHLIST,
 }
 
 # Vessel fields that are relative to the home location
@@ -63,6 +66,14 @@ async def async_get_config_entry_diagnostics(
         "options": async_redact_data(options, TO_REDACT_OPTIONS),
         "configured_zones": [zone.name for zone in zones],
         "tracker_min_write_seconds": getattr(coordinator, "tracker_min_write_seconds", None),
+        "watchlist": {
+            "size": len(getattr(coordinator, "watchlist", ()) or ()),
+            "events_fired_total": getattr(coordinator, "watchlist_events_total", None),
+        },
+        "trails": {
+            "vessels": len(coordinator.trails) if hasattr(coordinator, "trails") else None,
+            "points": coordinator.trails.points_total if hasattr(coordinator, "trails") else None,
+        },
         "zone_events": {
             "fired_total": getattr(coordinator, "zone_events_total", None),
             "warmup_active": getattr(coordinator, "zone_warmup_active", None),
@@ -103,6 +114,7 @@ async def async_get_config_entry_diagnostics(
             "demo": data.demo_count,
             "pending_unclassified": data.pending_count,
             "other_local_ships": data.other_count,
+            "watchlist_seen": len(data.watchlist_vessels),
         },
         "mqtt": {
             "enabled": data.mqtt_enabled,
