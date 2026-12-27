@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Dragging the map, the vessel list or the vessel details with a finger no longer switches the dashboard view when
+  hass-swipe-navigation is installed. Swiping on the card header still changes the view.
+
 ## 1.4.0 - 2026-12-22
 
 aisstream.io switches its free stream off on 31 December 2026. This release adds two free replacements and lets

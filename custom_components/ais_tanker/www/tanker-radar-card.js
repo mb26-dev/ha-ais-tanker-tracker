@@ -853,6 +853,10 @@ class TankerRadarCard extends HTMLElement {
 
   /* ---------------------------------------------------------------- build */
 
+  /* The "swiper" class on map, inspector and list is not used for styling. It is on the exception
+     list of hass-swipe-navigation, so dragging there no longer switches the dashboard view.
+     The header is left out on purpose: swiping on it still changes the view. */
+
   _build() {
     if (this._built) return;
     this._built = true;
@@ -862,7 +866,7 @@ class TankerRadarCard extends HTMLElement {
       <style>${TRC_STYLE}</style>
       <ha-card>
         <div class="wrap" data-k="wrap">
-          <div class="map" data-k="map"></div>
+          <div class="map swiper" data-k="map"></div>
           <div class="hud glass" data-k="hud">
             <div class="hud-row">
               <div class="title-block">
@@ -885,8 +889,8 @@ class TankerRadarCard extends HTMLElement {
             <button class="chip" data-layer="bathymetry">Bathymetry Ocean Relief</button>
             <button class="chip" data-layer="dark">Dark Tactical Radar</button>
           </div>
-          <div class="inspector glass" data-k="inspector"></div>
-          <div class="list glass" data-k="list">
+          <div class="inspector glass swiper" data-k="inspector"></div>
+          <div class="list glass swiper" data-k="list">
             <div class="list-head" data-k="list-head">
               <span class="lt">Nearest Tankers</span>
               <span class="chev">&#9660;</span>
