@@ -23,6 +23,7 @@ from .const import (
     STREAM_SOURCES,
 )
 from .coordinator import AisTankerConfigEntry, AisTankerCoordinator
+from .websocket import async_register_websocket_commands
 
 PLATFORMS: list[Platform] = [Platform.SENSOR, Platform.DEVICE_TRACKER, Platform.EVENT]
 
@@ -32,9 +33,10 @@ _DATA_CARD_REGISTERED = f"{DOMAIN}_card_registered"
 
 
 async def async_setup(hass: HomeAssistant, config: ConfigType) -> bool:
-    """Serve the bundled tanker-radar-card and load it in the frontend."""
+    """Serve the bundled tanker-radar-card, load it in the frontend and add the websocket API."""
     if hass.data.get(_DATA_CARD_REGISTERED):
         return True
+    async_register_websocket_commands(hass)
     www_path = Path(__file__).parent / "www"
     if not (www_path / CARD_FILENAME).is_file():
         LOGGER.warning("Bundled card not found in %s, skipping frontend registration", www_path)

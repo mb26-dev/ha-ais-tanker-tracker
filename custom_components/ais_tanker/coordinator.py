@@ -10,6 +10,9 @@ aisstream.io is switched off on 31 December 2026; from then on it is not
 contacted any more and a repair issue points to the other sources.
 Zone transitions (a tanker enters or leaves a configured zone) are fired as
 Home Assistant bus events and forwarded to the zone event entities.
+Ships on the watchlist are kept from every source, whatever their type, and
+fire an event when they show up. The recent track of every published ship is
+kept in memory for the trails of the card.
 """
 
 from __future__ import annotations
@@ -71,6 +74,7 @@ from .const import (
     CONF_PELYR_API_KEY,
     CONF_STALE_TIMEOUT_MINUTES,
     CONF_TRACKER_MIN_WRITE_SECONDS,
+    CONF_WATCHLIST,
     COORDINATOR_INTERVAL_SECONDS,
     DATA_AISHUB_LAST_REQUEST,
     DEFAULT_OPTIONS,
@@ -79,6 +83,7 @@ from .const import (
     DEMO_VESSELS,
     DOCS_DATA_SOURCES_URL,
     DOMAIN,
+    EVENT_WATCHLIST_SEEN,
     EVENT_ZONE_ENTERED,
     EVENT_ZONE_LEFT,
     INTEGRATION_VERSION,
@@ -94,6 +99,7 @@ from .const import (
     LOGGER,
     MAX_OTHER_CACHE,
     MAX_OVERVIEW_OTHER_VESSELS,
+    MAX_OVERVIEW_WATCHLIST,
     MAX_RAW_CACHE,
     MAX_REJECTED_CACHE,
     MAX_STATIC_CACHE,
@@ -137,6 +143,7 @@ from .const import (
     TANKER_TYPE_MAX,
     TANKER_TYPE_MIN,
     VESSEL_CLASS_UNKNOWN,
+    WATCHLIST_REASON_APPEARED,
     ZONE_EVENT_TYPE_ENTERED,
     ZONE_EVENT_TYPE_LEFT,
     ZONE_EVENT_WARMUP_SECONDS,
@@ -156,6 +163,8 @@ from .streams import (
     fit_boxes,
     select_static_candidates,
 )
+from .trails import TrailStore
+from .watchlist import WatchlistTracker, parse_watchlist
 
 EARTH_RADIUS_KM = 6371.0088
 
@@ -188,6 +197,26 @@ ZONE_EVENT_FIELDS: tuple[str, ...] = (
     "lat",
     "lon",
     "source",
+)
+
+# Fields of a tanker copied into its watchlist entry (no distance, no bearing)
+WATCHLIST_TANKER_FIELDS: tuple[str, ...] = (
+    "mmsi",
+    "name",
+    "vessel_type_code",
+    "lat",
+    "lon",
+    "speed_knots",
+    "course",
+    "heading",
+    "length_m",
+    "imo",
+    "callsign",
+    "destination",
+    "nav_status",
+    "source",
+    "attribution",
+    "last_seen",
 )
 
 
@@ -250,6 +279,9 @@ class AisTankerData:
     # Hint for the card when data is missing (None, aisstream_ending,
     # aisstream_ended, stream_error)
     source_notice: str | None = None
+    # Watchlist ships heard within the stale timeout, any type and source
+    watchlist_vessels: list[dict[str, Any]] = field(default_factory=list)
+    watchlist_size: int = 0
 
     @property
     def stream_count(self) -> int:
@@ -631,21 +663,27 @@ def _parse_aishub_time(value: Any, fallback: float) -> float:
 
 
 def normalize_aishub_record(
-    rec: dict[str, Any], now: float
+    rec: dict[str, Any], now: float, tankers_only: bool = True
 ) -> tuple[int, dict[str, Any]] | None:
-    """Normalize one AISHub vessel (format=1). Returns None for non tankers."""
+    """Normalize one AISHub vessel (format=1).
+
+    Returns None for records without a valid position and, unless
+    tankers_only is False, for non tankers.
+    """
     mmsi = _to_int(rec.get("MMSI"))
     if mmsi is None or not 0 < mmsi <= 999999999:
         return None
     shiptype = _to_int(rec.get("TYPE"))
-    if not is_tanker_type(shiptype):
+    if tankers_only and not is_tanker_type(shiptype):
         return None
     lat = _to_float(rec.get("LATITUDE"))
     lon = _to_float(rec.get("LONGITUDE"))
     if not _valid_position(lat, lon):
         return None
 
-    out: dict[str, Any] = {"lat": lat, "lon": lon, "shiptype": shiptype}
+    out: dict[str, Any] = {"lat": lat, "lon": lon}
+    if shiptype is not None and 0 <= shiptype <= 99:
+        out["shiptype"] = shiptype
 
     speed = _to_float(rec.get("SOG"))
     if speed is not None and 0.0 <= speed < AIS_SPEED_NA:
@@ -871,6 +909,18 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             options[CONF_TRACKER_MIN_WRITE_SECONDS]
         )
 
+        try:
+            watchlist = parse_watchlist(options.get(CONF_WATCHLIST))
+        except ValueError as err:
+            LOGGER.error("Invalid watchlist, it is ignored: %s", err)
+            watchlist = []
+        self._watchlist = WatchlistTracker(watchlist)
+        self._watchlist_events_pending: list[dict[str, Any]] = []
+        self._watchlist_events_total: int = 0
+
+        # Recent track of every published ship (memory only)
+        self._trails = TrailStore()
+
         self._session = async_get_clientsession(hass)
 
         # Raw caches keyed by MMSI
@@ -988,6 +1038,21 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         return dict(self._sources)
 
     @property
+    def watchlist(self) -> frozenset[int]:
+        """MMSIs on the watchlist."""
+        return self._watchlist.mmsis
+
+    @property
+    def watchlist_events_total(self) -> int:
+        """Number of watchlist events fired since the last start."""
+        return self._watchlist_events_total
+
+    @property
+    def trails(self) -> TrailStore:
+        """Recent positions of the published ships."""
+        return self._trails
+
+    @property
     def zone_warmup_active(self) -> bool:
         """True while new tankers inside a zone do not fire 'entered' yet."""
         return time.monotonic() < self._zone_warmup_until
@@ -1067,14 +1132,36 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
 
         seen is the receive time reported by the source (default: now), extra
         holds bookkeeping fields such as the attribution of the data.
-        Returns True if the active tanker data may have changed.
+        Returns True if the active tanker data or a watchlist ship may have changed.
         """
         normalized = normalize_local_message(obj)
         if normalized is None:
             return False
         mmsi, fields = normalized
         seen = now if seen is None else min(seen, now)
+        watched = mmsi in self._watchlist and self._watchlist.observe(
+            mmsi, fields, seen, self._cache_source(cache), (extra or {}).get("attribution")
+        )
+        return self._ingest_fields(cache, mmsi, fields, now, seen, extra) or watched
 
+    def _cache_source(self, cache: dict[int, dict[str, Any]]) -> str:
+        """Source id of a raw cache."""
+        for source, stream_cache in self._stream_caches.items():
+            if stream_cache is cache:
+                return source
+        return SOURCE_LOCAL
+
+    @callback
+    def _ingest_fields(
+        self,
+        cache: dict[int, dict[str, Any]],
+        mmsi: int,
+        fields: dict[str, Any],
+        now: float,
+        seen: float,
+        extra: dict[str, Any] | None,
+    ) -> bool:
+        """Merge the normalized fields of one ship into the caches (see _ingest)."""
         shiptype = fields.get("shiptype")
         local = cache is self._local
 
@@ -1528,11 +1615,22 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         cutoff = now - self._stale_seconds
         added = 0
         for record in records:
-            normalized = normalize_aishub_record(record, now)
+            normalized = normalize_aishub_record(record, now, tankers_only=False)
             if normalized is None:
                 continue
             mmsi, vessel = normalized
             if vessel["last_seen"] < cutoff:
+                continue
+            if mmsi in self._watchlist:
+                fields = {key: value for key, value in vessel.items() if key != "last_seen"}
+                self._watchlist.observe(
+                    mmsi,
+                    fields,
+                    vessel["last_seen"],
+                    SOURCE_AISHUB,
+                    self._default_attribution(SOURCE_AISHUB),
+                )
+            if not is_tanker_type(vessel.get("shiptype")):
                 continue
             self._aishub[mmsi] = vessel
             added += 1
@@ -1597,6 +1695,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             del self._aishub[mmsi]
         for mmsi in [m for m, r in self._others.items() if r.get("last_seen", 0.0) < cutoff]:
             del self._others[mmsi]
+        self._watchlist.purge(now, self._stale_seconds)
+        self._trails.prune(now)
         self._prune_rejected(now)
 
     def _demo_records(self, now: float) -> list[tuple[int, dict[str, Any]]]:
@@ -1728,6 +1828,7 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             "course": round(course, 1) if course is not None else None,
             "heading": rec.get("heading"),
             "length_m": length_sum if length_sum > 0 else None,
+            "imo": rec.get("imo"),
             "callsign": rec.get("callsign"),
             "destination": rec.get("destination"),
             "nav_status": nav_status_label(status) if status is not None else None,
@@ -1736,6 +1837,57 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             "source": SOURCE_LOCAL,
             "last_seen": dt_util.utc_from_timestamp(last_seen).isoformat(),
         }
+
+    def _build_watchlist(self, vessels: dict[int, dict[str, Any]]) -> list[dict[str, Any]]:
+        """Entries of the watchlist ships, sorted by name.
+
+        A tanker on the map uses its map data. Nothing in an entry relates to
+        the home location.
+        """
+        result: list[dict[str, Any]] = []
+        ships = self._watchlist.ships()
+        # Tankers on the map without a message of their own here (demo tankers)
+        for mmsi in self._watchlist.mmsis.intersection(vessels):
+            ships.setdefault(mmsi, {})
+        for mmsi, record in ships.items():
+            vessel = vessels.get(mmsi)
+            if vessel is not None:
+                entry = {key: vessel.get(key) for key in WATCHLIST_TANKER_FIELDS}
+                entry["category"] = "tanker"
+                entry["category_label"] = "Tanker"
+            else:
+                known = {k: v for k, v in self._static.get(mmsi, {}).items() if k != "ts"}
+                entry = self._build_other_vessel(mmsi, {**known, **record}, None, None)
+                del entry["distance_km"]
+                del entry["bearing_deg"]
+                source = record.get("source", SOURCE_LOCAL)
+                entry["source"] = source
+                entry["attribution"] = record.get("attribution") or self._default_attribution(source)
+            entry["on_map"] = vessel is not None
+            result.append(entry)
+        result.sort(key=lambda v: (str(v["name"]).casefold(), v["mmsi"]))
+        return result[:MAX_OVERVIEW_WATCHLIST]
+
+    def _queue_watchlist_events(self, entries: list[dict[str, Any]]) -> None:
+        """Queue an event for every watchlist ship that just showed up.
+
+        During the warm-up window after a start the ships are only marked as
+        present, so a restart does not report everything in sight.
+        """
+        new = set(self._watchlist.take_new())
+        if not new or self.zone_warmup_active:
+            return
+        for entry in entries:
+            if entry["mmsi"] in new:
+                payload = {key: value for key, value in entry.items() if key != "on_map"}
+                payload["reason"] = WATCHLIST_REASON_APPEARED
+                self._watchlist_events_pending.append(payload)
+
+    def _record_trails(self, ships: Iterable[dict[str, Any]]) -> None:
+        """Add the published positions to the trails."""
+        for ship in ships:
+            seen = datetime.fromisoformat(ship["last_seen"]).timestamp()
+            self._trails.add(ship["mmsi"], seen, ship["lat"], ship["lon"])
 
     def _build_snapshot(self) -> AisTankerData:
         """Merge all sources into a sorted snapshot."""
@@ -1844,6 +1996,15 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
                 v["mmsi"],
             ),
         )
+        watched = self._build_watchlist(vessels)
+        if self._watchlist:
+            for ship in (*ordered, *others):
+                ship["watchlist"] = ship["mmsi"] in self._watchlist
+        self._queue_watchlist_events(watched)
+        self._record_trails(ordered)
+        self._record_trails(others)
+        drawn = {ship["mmsi"] for ship in others}
+        self._record_trails(v for v in watched if not v["on_map"] and v["mmsi"] not in drawn)
         tracked = [vessel["mmsi"] for vessel in ordered[: self._max_tracked]]
         self._detect_zone_transitions(vessels)
         aisstream = self._sources[SOURCE_AISSTREAM]
@@ -1878,8 +2039,10 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             aisstream_messages_total=aisstream.messages_total,
             aisstream_last_message=aisstream_status["last_message"],
             sources={source_id: self._sources[source_id].as_dict() for source_id in STREAM_SOURCES},
-            attributions=self._attributions(ordered),
+            attributions=self._attributions([*ordered, *watched]),
             source_notice=self._source_notice(len(ordered)),
+            watchlist_vessels=watched,
+            watchlist_size=len(self._watchlist.mmsis),
         )
 
     def _attributions(self, vessels: list[dict[str, Any]]) -> list[str]:
@@ -1948,9 +2111,23 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
 
     @callback
     def async_update_listeners(self) -> None:
-        """Update all listeners, then fire the queued zone events."""
+        """Update all listeners, then fire the queued zone and watchlist events."""
         super().async_update_listeners()
         self._async_fire_zone_events()
+        self._async_fire_watchlist_events()
+
+    @callback
+    def _async_fire_watchlist_events(self) -> None:
+        """Fire the queued watchlist events on the bus."""
+        if not self._watchlist_events_pending:
+            return
+        events, self._watchlist_events_pending = self._watchlist_events_pending, []
+        if self._stopped:
+            return
+        for payload in events:
+            self._watchlist_events_total += 1
+            LOGGER.debug("Watchlist ship %s (%s) seen", payload.get("name"), payload.get("mmsi"))
+            self.hass.bus.async_fire(EVENT_WATCHLIST_SEEN, payload)
 
     @callback
     def _async_fire_zone_events(self) -> None:

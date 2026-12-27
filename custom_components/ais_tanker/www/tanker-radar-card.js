@@ -10,7 +10,7 @@
  * (www/leaflet/, unmodified, BSD-2-Clause), no CDN or internet access needed.
  */
 
-const TRC_VERSION = "1.4.0";
+const TRC_VERSION = "1.5.0";
 
 /* Base URL of this module, so the bundled Leaflet is loaded from the same static path */
 const TRC_BASE_URL = (() => {
@@ -37,6 +37,7 @@ const TRC_DEFAULTS = {
   auto_fit: true,
   privacy_mode: false,
   show_other_vessels: false,
+  trail_minutes: 60,
 };
 
 /* Other (non tanker) ships heard by the local SDR, colour per category */
@@ -52,6 +53,12 @@ const TRC_OTHER_CATS = {
   unknown: { label: "Unknown type", color: "#cbd5e1" },
 };
 const TRC_OTHER_NUMERIC = ["lat", "lon", "speed_knots", "course", "heading", "length_m", "distance_km", "bearing_deg", "vessel_type_code"];
+
+/* Trails: read from the integration (memory only) for the ships in view */
+const TRC_TRAIL_MAX_MINUTES = 180;
+const TRC_TRAIL_REFRESH_MS = 30000;
+const TRC_TRAIL_MAX_SHIPS = 2000;
+const TRC_SEARCH_LIMIT = 8;
 const TRC_STORE_OTHERS = "tanker-radar-card.show-others";
 
 const TRC_FALLBACK_CENTER = [1.26, 103.83];
@@ -530,7 +537,7 @@ const TRC_STYLE = `
     box-shadow: 0 8px 24px rgba(0, 0, 0, 0.35);
   }
   .hud {
-    position: absolute; left: 10px; right: 10px; top: 10px; z-index: 800;
+    position: absolute; left: 10px; right: 10px; top: 10px; z-index: 820;
     border-radius: 12px; padding: 8px 12px; display: flex; flex-direction: column; gap: 7px;
     font-size: clamp(10px, 1.05cqw, 13px);
   }
@@ -573,7 +580,30 @@ const TRC_STYLE = `
   button.chip.gold.active { background: rgba(255, 215, 0, 0.16); border-color: #ffd700; color: #ffe680; }
   button.chip.others.active { background: rgba(244, 114, 182, 0.16); border-color: #f472b6; color: #ffd6ec; }
   .pill.others b { color: #f472b6; }
-  .other-ship { width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 5px var(--oc, #fff)); }
+  .pill.watch b { color: #ffd700; }
+  .star { color: #ffd700; }
+  .search { position: relative; margin-left: auto; flex: 0 1 220px; min-width: 150px; }
+  .search input {
+    width: 100%; box-sizing: border-box; font: inherit; font-size: max(0.88em, 11px); padding: 4px 9px; border-radius: 7px; outline: none;
+    color: #e2e8f0; background: rgba(15, 30, 50, 0.7); border: 1px solid rgba(34, 211, 238, 0.22);
+  }
+  .search input::placeholder { color: #7f8ea3; }
+  .search input:focus { border-color: #22d3ee; }
+  .results {
+    position: absolute; right: 0; top: calc(100% + 5px); width: max(100%, 250px); max-width: calc(100cqw - 44px); box-sizing: border-box;
+    max-height: 300px; overflow-y: auto; border-radius: 10px; padding: 4px; background: rgba(10, 22, 38, 0.97);
+  }
+  .result { padding: 5px 8px; border-radius: 7px; cursor: pointer; }
+  .result:hover, .result.cur { background: rgba(34, 211, 238, 0.18); }
+  .result .rn { font-weight: 800; color: #f1f5f9; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .result .rs { color: #94a3b8; font-size: 0.86em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .no-result { padding: 6px 8px; color: #94a3b8; }
+  .watch-star {
+    position: absolute; right: -3px; top: -5px; font-size: 14px; line-height: 1; color: #ffd700; pointer-events: none;
+    text-shadow: 0 0 2px #000, 0 0 3px #000;
+  }
+  .ship .watch-star { right: 22%; top: 16%; }
+  .other-ship { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 5px var(--oc, #fff)); }
   .other-ship svg { transition: transform 0.6s ease; }
   .trc-popup .leaflet-popup-content-wrapper { background: rgba(10, 22, 38, 0.95); color: #e2e8f0; border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 10px; }
   .trc-popup .leaflet-popup-tip { background: rgba(10, 22, 38, 0.95); }
@@ -729,8 +759,11 @@ const TRC_STYLE = `
   @keyframes waveShift { from { transform: translateX(0); } to { transform: translateX(-150px); } }
   @container trc (max-width: 640px) {
     .feeds { display: none; }
-    .layers { top: auto; bottom: calc(var(--trc-list-h, 0px) + 22px); }
+    .layers { top: auto; bottom: calc(var(--trc-list-h, 0px) + 46px); }
+    .leaflet-control-attribution { max-height: 26px; overflow-y: auto; }
     .inspector { width: auto; left: 10px; }
+    .search { flex: 1 1 100%; }
+    .results { width: 100%; }
   }
 `;
 
@@ -757,7 +790,18 @@ class TankerRadarCard extends HTMLElement {
     this._otherLayer = null;
     this._otherMarkers = new Map();
     this._others = [];
+    this._watch = [];
+    this._watchSet = new Set();
     this._otherCount = 0;
+    this._trailLayer = null;
+    this._trailLines = new Map();
+    this._trails = new Map();
+    this._trailFetched = 0;
+    this._trailBusy = false;
+    this._trailTimer = null;
+    this._trailOff = false;
+    this._results = [];
+    this._resultIndex = 0;
     this._showOthers = null;
     this._vessels = [];
     this._byMmsi = new Map();
@@ -845,6 +889,8 @@ class TankerRadarCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    clearTimeout(this._trailTimer);
+    this._trailTimer = null;
     if (this._tick) {
       clearInterval(this._tick);
       this._tick = null;
@@ -881,6 +927,10 @@ class TankerRadarCard extends HTMLElement {
               <div class="btns" data-k="regions"></div>
               <span class="sep"></span>
               <div class="btns" data-k="filters"></div>
+              <div class="search">
+                <input type="text" data-k="search" placeholder="Name, MMSI, IMO, call sign" aria-label="Search ship" autocomplete="off" spellcheck="false" enterkeyhint="search" />
+                <div class="results glass hidden" data-k="results"></div>
+              </div>
             </div>
           </div>
           <div class="layers glass" data-k="layers">
@@ -892,7 +942,7 @@ class TankerRadarCard extends HTMLElement {
           <div class="inspector glass swiper" data-k="inspector"></div>
           <div class="list glass swiper" data-k="list">
             <div class="list-head" data-k="list-head">
-              <span class="lt">Nearest Tankers</span>
+              <span class="lt" data-k="list-title">Nearest Tankers</span>
               <span class="chev">&#9660;</span>
               <span class="note" data-k="list-note"></span>
             </div>
@@ -944,6 +994,7 @@ class TankerRadarCard extends HTMLElement {
           /* storage unavailable: the toggle still works for this view */
         }
         this._renderOthers(true);
+        this._queueTrails(0);
         if (this._stateObj) this._renderHud(this._stateObj, this._stateObj.attributes || {});
         this._updateButtons();
       }
@@ -961,6 +1012,7 @@ class TankerRadarCard extends HTMLElement {
       const chip = ev.target.closest("[data-mmsi]");
       if (chip) this._select(parseInt(chip.dataset.mmsi, 10), true);
     });
+    this._bindSearch();
     this._el.inspector.addEventListener("click", (ev) => {
       if (ev.target.closest("[data-k='close']")) this._closeInspector();
     });
@@ -1000,9 +1052,11 @@ class TankerRadarCard extends HTMLElement {
         }).addTo(this._map);
       }
     }
+    this._el["list-title"].textContent = this._privacy ? "Tankers" : "Nearest Tankers";
     this._updateButtons();
     this._updateRings();
     this._measure();
+    this._queueTrails(0);
   }
 
   _measure() {
@@ -1102,6 +1156,9 @@ class TankerRadarCard extends HTMLElement {
     }
     this._updateRings();
 
+    this._trailRenderer = L.canvas({ padding: 0.3 });
+    this._trailLayer = L.layerGroup().addTo(this._map);
+    this._map.on("moveend", () => this._queueTrails(600));
     this._map.on("zoomend", () => {
       this._el.wrap.classList.toggle("lowzoom", this._map.getZoom() < 8.5);
       this._renderMarkers(true);
@@ -1267,10 +1324,13 @@ class TankerRadarCard extends HTMLElement {
       ? attrs.other_vessels.map(trcOther).filter((o) => o && !this._byMmsi.has(o.mmsi))
       : [];
     this._otherCount = trcNum(attrs.other_vessels_count) ?? this._others.length;
+    this._watch = Array.isArray(attrs.watchlist_vessels) ? attrs.watchlist_vessels.map(trcOther).filter(Boolean) : [];
+    this._watchSet = new Set(this._watch.map((w) => w.mmsi));
 
     this._renderHud(st, attrs);
     this._renderMarkers(false);
     this._renderOthers(false);
+    this._renderTrails();
     this._renderList();
     this._updateButtons();
     this._renderInspector(false);
@@ -1326,6 +1386,10 @@ class TankerRadarCard extends HTMLElement {
       <span class="pill laden"><b>${laden}</b><span>Laden</span></span>
       <span class="pill ballast"><b>${ballast}</b><span>Ballast</span></span>${
         this._showOthers ? `<span class="pill others"><b>${this._otherCount}</b><span>Other Ships</span></span>` : ""
+      }${
+        (trcNum(attrs.watchlist_size) || 0) > 0
+          ? `<span class="pill watch" title="Watchlist ships in sight"><b>&#9733; ${this._watch.length}/${trcNum(attrs.watchlist_size)}</b><span>Watchlist</span></span>`
+          : ""
       }`;
 
     const feed = (label, cls, title) => `<span class="feed ${cls}" title="${trcEsc(title)}"><b></b>${label}</span>`;
@@ -1413,6 +1477,7 @@ class TankerRadarCard extends HTMLElement {
         v.load_status,
         v.source,
         selected ? 1 : 0,
+        this._watchSet.has(v.mmsi) ? 1 : 0,
         size,
       ].join("|");
       let entry = this._markers.get(v.mmsi);
@@ -1455,23 +1520,16 @@ class TankerRadarCard extends HTMLElement {
   _renderOthers(force) {
     if (!this._map || !this._L || !this._otherLayer) return;
     const L = this._L;
-    if (!this._showOthers) {
-      if (this._otherMarkers.size) {
-        this._otherLayer.clearLayers();
-        this._otherMarkers.clear();
-      }
-      return;
-    }
     const z = this._map.getZoom();
     const size = z >= 12 ? 36 : z >= 10 ? 32 : z >= 8 ? 28 : 24;
     const keep = new Set();
-    this._others.forEach((o) => {
+    this._shownOthers().forEach((o) => {
       keep.add(o.mmsi);
       const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
       const tip = `${trcEsc(o.name)} ${TRC_DOT} ${trcEsc(o.category_label || cat.label)}${
         trcNum(o.speed_knots) !== null ? ` ${TRC_DOT} ${trcFmt(o.speed_knots, 1, "kn")}` : ""
       }`;
-      const key = [Math.round(trcRotation(o)), Math.round((trcNum(o.speed_knots) || 0) * 2), o.category, size].join("|");
+      const key = [Math.round(trcRotation(o)), Math.round((trcNum(o.speed_knots) || 0) * 2), o.category, this._watchSet.has(o.mmsi) ? 1 : 0, size].join("|");
       let entry = this._otherMarkers.get(o.mmsi);
       if (!entry) {
         const marker = L.marker([o.lat, o.lon], {
@@ -1481,7 +1539,12 @@ class TankerRadarCard extends HTMLElement {
           zIndexOffset: -200,
         });
         marker.bindTooltip(tip, { direction: "top", offset: [0, -size / 2], className: "trc-tip" });
-        marker.bindPopup(() => this._otherPopup(o.mmsi), { className: "trc-popup", maxWidth: 260 });
+        marker.bindPopup(() => this._otherPopup(o.mmsi), {
+          className: "trc-popup",
+          maxWidth: 260,
+          autoPanPaddingTopLeft: [10, this._hudHeight() + 20],
+          autoPanPaddingBottomRight: [10, 10],
+        });
         marker.addTo(this._otherLayer);
         entry = { marker, key, tip };
         this._otherMarkers.set(o.mmsi, entry);
@@ -1506,26 +1569,249 @@ class TankerRadarCard extends HTMLElement {
     }
   }
 
+  _hudHeight() {
+    return this._el.hud.getBoundingClientRect().height || 90;
+  }
+
+  /* Other vessels on the map: the optional layer plus the watchlist ships that are no tankers */
+  _shownOthers() {
+    const shown = this._showOthers ? this._others : [];
+    const known = new Set(shown.map((o) => o.mmsi));
+    const local = new Map(this._others.map((o) => [o.mmsi, o]));
+    const watch = this._watch
+      .filter((w) => !this._byMmsi.has(w.mmsi) && !known.has(w.mmsi))
+      .map((w) => local.get(w.mmsi) || w);
+    return shown.concat(watch);
+  }
+
+  _findOther(mmsi) {
+    return this._others.find((x) => x.mmsi === mmsi) || this._watch.find((x) => x.mmsi === mmsi);
+  }
+
+  /* -------------------------------------------------------------- trails */
+
+  _trailMinutes() {
+    const minutes = trcNum(this._config.trail_minutes);
+    return minutes === null ? TRC_DEFAULTS.trail_minutes : Math.max(0, Math.min(TRC_TRAIL_MAX_MINUTES, Math.round(minutes)));
+  }
+
+  _queueTrails(delay) {
+    clearTimeout(this._trailTimer);
+    this._trailTimer = setTimeout(() => this._fetchTrails(), delay);
+  }
+
+  async _fetchTrails() {
+    if (!this._map || !this._hass || typeof this._hass.callWS !== "function" || this._trailOff) return;
+    const minutes = this._trailMinutes();
+    if (!minutes) {
+      this._trails = new Map();
+      this._renderTrails();
+      return;
+    }
+    if (this._trailBusy) {
+      this._queueTrails(1000);
+      return;
+    }
+    const bounds = this._map.getBounds().pad(0.2);
+    const mmsi = this._filtered()
+      .concat(this._shownOthers())
+      .filter((v) => trcNum(v.lat) !== null && trcNum(v.lon) !== null && bounds.contains([v.lat, v.lon]))
+      .map((v) => v.mmsi)
+      .filter((m) => m > 0 && m <= 999999999)
+      .slice(0, TRC_TRAIL_MAX_SHIPS);
+    this._trailFetched = Date.now();
+    if (!mmsi.length) {
+      this._trails = new Map();
+      this._renderTrails();
+      return;
+    }
+    this._trailBusy = true;
+    try {
+      const result = await this._hass.callWS({ type: "ais_tanker/trails", minutes, mmsi });
+      const trails = new Map();
+      Object.entries((result && result.trails) || {}).forEach(([key, points]) => {
+        if (!Array.isArray(points)) return;
+        const clean = points
+          .filter((p) => Array.isArray(p) && trcNum(p[0]) !== null && trcNum(p[1]) !== null)
+          .map((p) => [Number(p[0]), Number(p[1])]);
+        if (clean.length) trails.set(Number(key), clean);
+      });
+      this._trails = trails;
+    } catch (err) {
+      // An older integration version has no trails: do not ask again
+      if (err && err.code === "unknown_command") this._trailOff = true;
+      this._trails = new Map();
+    } finally {
+      this._trailBusy = false;
+    }
+    this._renderTrails();
+  }
+
+  _renderTrails() {
+    if (!this._map || !this._L || !this._trailLayer) return;
+    const keep = new Set();
+    if (this._trails.size && this._trailMinutes()) {
+      const draw = (v, color) => {
+        const points = this._trails.get(v.mmsi);
+        const lat = trcNum(v.lat);
+        const lon = trcNum(v.lon);
+        if (!points || lat === null || lon === null) return;
+        // unwrap longitudes, so a ship crossing 180 degrees does not get a line around the world
+        const line = points.map((p) => [p[0], p[1] - lon > 180 ? p[1] - 360 : p[1] - lon < -180 ? p[1] + 360 : p[1]]);
+        line.push([lat, lon]);
+        const selected = v.mmsi === this._selected;
+        const style = { color, weight: selected ? 3.5 : 1.8, opacity: selected ? 0.95 : 0.65 };
+        const key = `${color}|${selected ? 1 : 0}|${line.length}|${line[0]}|${lat}|${lon}`;
+        keep.add(v.mmsi);
+        const entry = this._trailLines.get(v.mmsi);
+        if (!entry) {
+          const poly = this._L.polyline(line, { ...style, interactive: false, renderer: this._trailRenderer });
+          poly.addTo(this._trailLayer);
+          this._trailLines.set(v.mmsi, { poly, key });
+        } else if (entry.key !== key) {
+          entry.poly.setLatLngs(line);
+          entry.poly.setStyle(style);
+          entry.key = key;
+        }
+      };
+      this._filtered().forEach((v) => draw(v, trcLoadStyle(v.load_status).main));
+      this._shownOthers().forEach((o) => draw(o, (TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown).color));
+    }
+    for (const [mmsi, entry] of this._trailLines) {
+      if (!keep.has(mmsi)) {
+        this._trailLayer.removeLayer(entry.poly);
+        this._trailLines.delete(mmsi);
+      }
+    }
+  }
+
+  /* -------------------------------------------------------------- search */
+
+  _bindSearch() {
+    const input = this._el.search;
+    const box = this._el.results;
+    // Typing must not trigger the Home Assistant keyboard shortcuts
+    ["keydown", "keypress", "keyup"].forEach((type) => input.addEventListener(type, (ev) => ev.stopPropagation()));
+    input.addEventListener("input", () => this._search(input.value));
+    input.addEventListener("focus", () => this._search(input.value));
+    input.addEventListener("blur", () => setTimeout(() => box.classList.add("hidden"), 200));
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter") {
+        ev.preventDefault();
+        const hit = this._results[this._resultIndex];
+        if (hit) this._goto(hit.mmsi);
+      } else if (ev.key === "Escape") {
+        input.value = "";
+        this._search("");
+        input.blur();
+      } else if ((ev.key === "ArrowDown" || ev.key === "ArrowUp") && this._results.length) {
+        ev.preventDefault();
+        const step = ev.key === "ArrowDown" ? 1 : -1;
+        this._resultIndex = (this._resultIndex + step + this._results.length) % this._results.length;
+        this._renderResults();
+      }
+    });
+    box.addEventListener("pointerdown", (ev) => ev.preventDefault());
+    box.addEventListener("click", (ev) => {
+      const row = ev.target.closest("[data-mmsi]");
+      if (row) this._goto(Number(row.dataset.mmsi));
+    });
+  }
+
+  _search(text) {
+    const query = String(text || "").trim().toLowerCase().replace(/^(imo|mmsi)[\s:]*(?=\d)/, "");
+    this._results = [];
+    this._resultIndex = 0;
+    if (!query) {
+      this._el.results.classList.add("hidden");
+      return;
+    }
+    const ships = new Map();
+    [...this._watch, ...this._others, ...this._vessels].forEach((v) => ships.set(v.mmsi, v));
+    const hits = [];
+    ships.forEach((v) => {
+      const name = String(v.name || "").toLowerCase();
+      const codes = [v.mmsi, v.imo, v.callsign].filter((c) => c !== null && c !== undefined).map((c) => String(c).toLowerCase());
+      let rank = -1;
+      if (codes.includes(query)) rank = 0;
+      else if (name.startsWith(query)) rank = 1;
+      else if (codes.some((c) => c.startsWith(query))) rank = 2;
+      else if (name.includes(query)) rank = 3;
+      if (rank >= 0) hits.push({ rank, name, ship: v });
+    });
+    hits.sort((a, b) => a.rank - b.rank || a.name.localeCompare(b.name) || a.ship.mmsi - b.ship.mmsi);
+    this._results = hits.slice(0, TRC_SEARCH_LIMIT).map((h) => h.ship);
+    this._renderResults();
+  }
+
+  _renderResults() {
+    const box = this._el.results;
+    box.innerHTML = this._results.length
+      ? this._results
+          .map((v, idx) => {
+            const type = v.vessel_type_label || v.category_label || "";
+            const star = this._watchSet.has(v.mmsi) ? '<span class="star">&#9733;</span> ' : "";
+            return `<div class="result ${idx === this._resultIndex ? "cur" : ""}" data-mmsi="${v.mmsi}">
+              <div class="rn">${star}${trcEsc(v.name)}</div>
+              <div class="rs">MMSI ${v.mmsi}${v.imo ? ` ${TRC_DOT} IMO ${trcEsc(v.imo)}` : ""} ${TRC_DOT} ${trcEsc(type)}</div>
+            </div>`;
+          })
+          .join("")
+      : '<div class="no-result">No ship found</div>';
+    box.classList.remove("hidden");
+  }
+
+  _goto(mmsi) {
+    this._el.results.classList.add("hidden");
+    this._el.search.value = "";
+    this._results = [];
+    this._el.search.blur();
+    if (!this._map) return;
+    this._map.closePopup();
+    if (this._byMmsi.has(mmsi)) {
+      // A tanker hidden by the filter is shown again
+      if (!this._filtered().some((v) => v.mmsi === mmsi)) this._filter = "all";
+      this._select(mmsi, true);
+      this._updateButtons();
+      return;
+    }
+    const ship = this._findOther(mmsi);
+    if (!ship) return;
+    if (this._selected !== null) this._closeInspector();
+    if (!this._watchSet.has(mmsi) && !this._showOthers) {
+      this._showOthers = true;
+      if (this._stateObj) this._renderHud(this._stateObj, this._stateObj.attributes || {});
+      this._updateButtons();
+    }
+    this._renderOthers(false);
+    this._map.once("moveend", () => {
+      const entry = this._otherMarkers.get(mmsi);
+      if (entry) entry.marker.openPopup();
+    });
+    this._map.flyTo([ship.lat, ship.lon], Math.max(this._map.getZoom(), 12), { duration: 1.2 });
+  }
+
   _otherIcon(o, size) {
     return this._L.divIcon({
       className: "tr-icon",
-      html: `<div class="other-ship" style="--oc:${(TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown).color}">${trcOtherSvg(o, size)}</div>`,
+      html: `<div class="other-ship" style="--oc:${(TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown).color}">${trcOtherSvg(o, size)}${this._watchSet.has(o.mmsi) ? '<span class="watch-star">&#9733;</span>' : ""}</div>`,
       iconSize: [size, size],
       iconAnchor: [size / 2, size / 2],
     });
   }
 
   _otherPopup(mmsi) {
-    const o = this._others.find((x) => x.mmsi === mmsi);
+    const o = this._findOther(mmsi);
     if (!o) return "<div class=\"op\">No longer received</div>";
     const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
     const dist = trcNum(o.distance_km);
     const row = (k, val) => (val === null || val === undefined || val === "" ? "" : `<tr><td>${k}</td><td>${val}</td></tr>`);
     return `<div class="op">
-      <div class="op-name">${trcEsc(o.name)}</div>
+      <div class="op-name">${this._watchSet.has(o.mmsi) ? '<span class="star">&#9733;</span> ' : ""}${trcEsc(o.name)}</div>
       <div class="op-cat" style="color:${cat.color}">${trcEsc(o.category_label || cat.label)}</div>
       <table>
         ${row("MMSI", o.mmsi)}
+        ${row("IMO", o.imo ? trcEsc(o.imo) : null)}
         ${row("Flag", trcEsc(trcFlag(o.mmsi)))}
         ${row("Speed", trcNum(o.speed_knots) !== null ? trcFmt(o.speed_knots, 1, "kn") : null)}
         ${row("Course", trcNum(o.course) !== null ? `${Math.round(o.course)}${TRC_DEG}` : null)}
@@ -1535,7 +1821,9 @@ class TankerRadarCard extends HTMLElement {
         ${this._privacy ? "" : row("Distance", dist !== null ? `${dist.toFixed(1)} km ${trcEsc(trcCompassPoint(o.bearing_deg))}` : null)}
         ${row("Heard", trcEsc(trcRelTime(o.last_seen)))}
       </table>
-      <div class="op-src">LIVE RF ${TRC_DOT} own receiver</div>
+      <div class="op-src">${
+        !o.source || o.source === "local_sdr" ? `LIVE RF ${TRC_DOT} own receiver` : `${trcSource(o.source).label}${o.attribution ? ` ${TRC_DOT} ${trcEsc(o.attribution)}` : ""}`
+      }</div>
     </div>`;
   }
 
@@ -1543,7 +1831,7 @@ class TankerRadarCard extends HTMLElement {
     const rf = v.source === "local_sdr"
       ? '<span class="rf-ring"></span><span class="rf-ring r2"></span><span class="rf-tag">LIVE RF</span>'
       : "";
-    const html = `<div class="ship ${trcEsc(v.source)}" style="width:${size}px;height:${size}px">${rf}${trcShipSvg(v, size, selected)}</div>`;
+    const html = `<div class="ship ${trcEsc(v.source)}" style="width:${size}px;height:${size}px">${rf}${trcShipSvg(v, size, selected)}${this._watchSet.has(v.mmsi) ? '<span class="watch-star">&#9733;</span>' : ""}</div>`;
     return this._L.divIcon({
       className: "tr-icon",
       html,
@@ -1554,10 +1842,14 @@ class TankerRadarCard extends HTMLElement {
 
   _renderList() {
     if (this._config.show_vessel_list === false) return;
-    const list = this._filtered().slice(0, 40);
-    const totalFiltered = this._filtered().length;
+    const filtered = this._filtered();
+    const totalFiltered = filtered.length;
+    // Privacy mode: by name, the order by distance would show which ships are near home
+    const list = (
+      this._privacy ? [...filtered].sort((a, b) => String(a.name).localeCompare(String(b.name)) || a.mmsi - b.mmsi) : filtered
+    ).slice(0, 40);
     this._el["list-note"].textContent = totalFiltered
-      ? `${totalFiltered} shown${this._privacy ? "" : ` ${TRC_DOT} sorted by distance`}`
+      ? `${totalFiltered} shown${this._privacy ? ` ${TRC_DOT} sorted by name` : ` ${TRC_DOT} sorted by distance`}`
       : "";
     if (!list.length) {
       this._el.strip.innerHTML = `<div class="empty">No tankers match the current filter.</div>`;
@@ -1574,7 +1866,7 @@ class TankerRadarCard extends HTMLElement {
           <div class="vchip ${v.mmsi === this._selected ? "sel" : ""}" data-mmsi="${v.mmsi}">
             <span class="bar" style="background:linear-gradient(${style.main},${style.alt})"></span>
             <span class="src" style="color:${src.color}">${src.short}</span>
-            <div class="vn">${trcEsc(v.name)}</div>
+            <div class="vn">${this._watchSet.has(v.mmsi) ? '<span class="star">&#9733;</span> ' : ""}${trcEsc(v.name)}</div>
             <div class="vs">${distPart}${trcFmt(v.speed_knots, 1, "kn")} ${TRC_DOT} <span style="color:${style.main}">${trcEsc(v.load_status || "Unknown")}</span></div>
           </div>`;
       })
@@ -1594,6 +1886,7 @@ class TankerRadarCard extends HTMLElement {
     }
     this._renderInspector(changed);
     this._renderMarkers(false);
+    this._renderTrails();
     this._renderList();
   }
 
@@ -1602,6 +1895,7 @@ class TankerRadarCard extends HTMLElement {
     this._selectedSnapshot = null;
     this._el.inspector.classList.remove("open");
     this._renderMarkers(false);
+    this._renderTrails();
     this._renderList();
   }
 
@@ -1670,6 +1964,7 @@ class TankerRadarCard extends HTMLElement {
       <span class="tag" style="color:${src.color}">${src.label}</span>
       <span class="tag" style="color:#e2e8f0">${trcEsc(v.vessel_class || "Unknown class")}</span>
       <span class="tag" style="color:#fbbf24">${trcEsc(v.vessel_type_label || "Tanker")}</span>
+      ${this._watchSet.has(v.mmsi) ? '<span class="tag star">&#9733; WATCHLIST</span>' : ""}
       ${lost ? '<span class="tag lost">SIGNAL LOST</span>' : ""}`;
 
     const draught = trcNum(v.draught_m);
@@ -1736,6 +2031,7 @@ class TankerRadarCard extends HTMLElement {
   _onTick() {
     if (!this._built) return;
     this._updateLive();
+    if (!document.hidden && Date.now() - this._trailFetched >= TRC_TRAIL_REFRESH_MS) this._fetchTrails();
     if (this._selected !== null) {
       const seen = this._el.inspector.querySelector("[data-f='seen']");
       if (seen && seen.dataset.iso) seen.textContent = trcRelTime(seen.dataset.iso);
@@ -1770,6 +2066,7 @@ const TRC_EDITOR_SCHEMA = [
   { name: "auto_fit", selector: { boolean: {} } },
   { name: "privacy_mode", selector: { boolean: {} } },
   { name: "show_other_vessels", selector: { boolean: {} } },
+  { name: "trail_minutes", selector: { number: { min: 0, max: TRC_TRAIL_MAX_MINUTES, step: 5, mode: "box", unit_of_measurement: "min" } } },
 ];
 
 const TRC_EDITOR_LABELS = {
@@ -1783,6 +2080,7 @@ const TRC_EDITOR_LABELS = {
   auto_fit: "Auto fit to tankers when none are near home",
   privacy_mode: "Privacy mode (hide home marker, rings, distance and bearing)",
   show_other_vessels: "Show other vessels (ferries, cargo, boats from your own SDR) by default",
+  trail_minutes: "Trail length in minutes (0 = off)",
 };
 
 class TankerRadarCardEditor extends HTMLElement {

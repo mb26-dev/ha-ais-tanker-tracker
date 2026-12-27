@@ -10,6 +10,7 @@ from custom_components.ais_tanker.const import (
     CONF_AISHUB_ZONES,
     CONF_AISSTREAM_API_KEY,
     CONF_TRACKER_MIN_WRITE_SECONDS,
+    CONF_WATCHLIST,
     INTEGRATION_VERSION,
 )
 from custom_components.ais_tanker.coordinator import AisTankerCoordinator
@@ -29,6 +30,7 @@ async def test_diagnostics_redacts_private_data(
         aishub_zones="Andaman:5.25,9.75,96.5,100.5",
         enable_demo_vessels=True,
         tracker_min_write_seconds=120,
+        watchlist="563999001",
     )
     coordinator.data = coordinator._build_snapshot()
 
@@ -40,6 +42,9 @@ async def test_diagnostics_redacts_private_data(
     assert options[CONF_AISHUB_API_KEY] == REDACTED
     assert options[CONF_AISHUB_ZONES] == REDACTED
     assert options[CONF_TRACKER_MIN_WRITE_SECONDS] == 120
+    assert options[CONF_WATCHLIST] == REDACTED
+    assert diagnostics["watchlist"] == {"size": 1, "events_fired_total": 0}
+    assert diagnostics["trails"]["vessels"] == 3
     assert diagnostics["configured_zones"] == ["Andaman"]
     assert diagnostics["tracker_min_write_seconds"] == 120
     assert diagnostics["zone_events"]["fired_total"] == {"entered": 0, "left": 0}
@@ -47,6 +52,7 @@ async def test_diagnostics_redacts_private_data(
     data = diagnostics["data"]
     assert data["vessels_total"] == 3
     assert data["counts"]["demo"] == 3
+    assert data["counts"]["watchlist_seen"] == 1
     assert len(data["vessel_sample"]) == 3
     for vessel in data["vessel_sample"]:
         assert vessel["distance_km"] == REDACTED

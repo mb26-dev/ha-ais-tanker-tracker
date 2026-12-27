@@ -16,6 +16,7 @@
           "stale_timeout_minutes": "Stale timeout",
           "max_tracked_vessels": "Maximum device trackers",
           "tracker_min_write_seconds": "Device tracker update interval",
+          "watchlist": "Watchlist (MMSI)",
           "enable_demo_vessels": "Create demo tankers"
         },
         "data_description": {
@@ -30,6 +31,7 @@
           "stale_timeout_minutes": "Vessels without updates for this time are removed.",
           "max_tracked_vessels": "Nearest tankers that get a device_tracker entity (0 disables trackers).",
           "tracker_min_write_seconds": "Minimum seconds between two recorded states of a device tracker (30-3600, default 300). Lower values move the tankers more smoothly on the map but let the recorder database grow faster. Without changes a tracker still writes a heartbeat every 30 minutes (or after this interval if it is longer).",
+          "watchlist": "9 digit MMSIs of ships you want to know about, of any type, separated by commas or new lines (up to 200). When one of them is heard by any source, the event ais_tanker_watchlist_seen fires and the card shows it with a star. Leave empty to disable.",
           "enable_demo_vessels": "Adds 3 moving test tankers in the Andaman Sea / Strait of Malacca."
         }
       }
@@ -41,7 +43,8 @@
       "tracker_interval_out_of_range": "The device tracker interval must be between 30 and 3600 seconds.",
       "no_source": "Enable at least one source: MQTT, Pelyr key, Open Waters token, aisstream.io key, AISHub key or demo vessels.",
       "invalid_key": "Invalid key or token (no spaces allowed).",
-      "invalid_pelyr_key": "A Pelyr API key starts with pk_."
+      "invalid_pelyr_key": "A Pelyr API key starts with pk_.",
+      "invalid_watchlist": "Invalid watchlist. Enter 9 digit MMSIs separated by commas or new lines (up to 200)."
     },
     "abort": {
       "already_configured": "AIS Tanker Tracker is already configured.",
@@ -65,6 +68,7 @@
           "stale_timeout_minutes": "Stale timeout",
           "max_tracked_vessels": "Maximum device trackers",
           "tracker_min_write_seconds": "Device tracker update interval",
+          "watchlist": "Watchlist (MMSI)",
           "enable_demo_vessels": "Create demo tankers"
         },
         "data_description": {
@@ -79,6 +83,7 @@
           "stale_timeout_minutes": "Vessels without updates for this time are removed.",
           "max_tracked_vessels": "Nearest tankers that get a device_tracker entity (0 disables trackers).",
           "tracker_min_write_seconds": "Minimum seconds between two recorded states of a device tracker (30-3600, default 300). Lower values move the tankers more smoothly on the map but let the recorder database grow faster. Without changes a tracker still writes a heartbeat every 30 minutes (or after this interval if it is longer).",
+          "watchlist": "9 digit MMSIs of ships you want to know about, of any type, separated by commas or new lines (up to 200). When one of them is heard by any source, the event ais_tanker_watchlist_seen fires and the card shows it with a star. Leave empty to disable.",
           "enable_demo_vessels": "Adds 3 moving test tankers in the Andaman Sea / Strait of Malacca."
         }
       }
@@ -90,7 +95,8 @@
       "tracker_interval_out_of_range": "The device tracker interval must be between 30 and 3600 seconds.",
       "no_source": "Enable at least one source: MQTT, Pelyr key, Open Waters token, aisstream.io key, AISHub key or demo vessels.",
       "invalid_key": "Invalid key or token (no spaces allowed).",
-      "invalid_pelyr_key": "A Pelyr API key starts with pk_."
+      "invalid_pelyr_key": "A Pelyr API key starts with pk_.",
+      "invalid_watchlist": "Invalid watchlist. Enter 9 digit MMSIs separated by commas or new lines (up to 200)."
     }
   },
   "entity": {

@@ -16,6 +16,7 @@
           "stale_timeout_minutes": "Zeit bis zum Entfernen",
           "max_tracked_vessels": "Maximale Anzahl Device-Tracker",
           "tracker_min_write_seconds": "Aktualisierungsintervall der Device-Tracker",
+          "watchlist": "Watchlist (MMSI)",
           "enable_demo_vessels": "Demo-Tanker anlegen"
         },
         "data_description": {
@@ -30,6 +31,7 @@
           "stale_timeout_minutes": "Schiffe ohne neue Daten innerhalb dieser Zeit (in Minuten) werden entfernt.",
           "max_tracked_vessels": "Die nächstgelegenen Tanker bekommen eine device_tracker-Entität (0 = keine Tracker).",
           "tracker_min_write_seconds": "Mindestabstand in Sekunden zwischen zwei gespeicherten Zuständen eines Device-Trackers (30–3600, Standard 300). Kleinere Werte bewegen die Tanker flüssiger über die Karte, lassen aber die Recorder-Datenbank schneller wachsen. Ohne Änderungen schreibt ein Tracker trotzdem alle 30 Minuten einen Heartbeat (oder nach diesem Intervall, falls es länger ist).",
+          "watchlist": "9-stellige MMSIs von Schiffen, die dich interessieren, beliebiger Typ, getrennt durch Kommas oder Zeilen (bis 200). Sobald eine Quelle eines davon empfängt, wird das Event ais_tanker_watchlist_seen ausgelöst und die Karte zeigt es mit Stern. Leer lassen zum Abschalten.",
           "enable_demo_vessels": "Fügt 3 fahrende Test-Tanker in der Andamanensee und der Straße von Malakka hinzu."
         }
       }
@@ -41,7 +43,8 @@
       "tracker_interval_out_of_range": "Das Device-Tracker-Intervall muss zwischen 30 und 3600 Sekunden liegen.",
       "no_source": "Mindestens eine Quelle aktivieren: MQTT, Pelyr-Schlüssel, Open-Waters-Token, aisstream.io-Schlüssel, AISHub-Schlüssel oder Demo-Tanker.",
       "invalid_key": "Ungültiger Schlüssel oder Token (keine Leerzeichen erlaubt).",
-      "invalid_pelyr_key": "Ein Pelyr-API-Schlüssel beginnt mit pk_."
+      "invalid_pelyr_key": "Ein Pelyr-API-Schlüssel beginnt mit pk_.",
+      "invalid_watchlist": "Ungültige Watchlist. 9-stellige MMSIs durch Kommas oder Zeilen getrennt eingeben (bis 200)."
     },
     "abort": {
       "already_configured": "AIS Tanker Tracker ist bereits eingerichtet.",
@@ -65,6 +68,7 @@
           "stale_timeout_minutes": "Zeit bis zum Entfernen",
           "max_tracked_vessels": "Maximale Anzahl Device-Tracker",
           "tracker_min_write_seconds": "Aktualisierungsintervall der Device-Tracker",
+          "watchlist": "Watchlist (MMSI)",
           "enable_demo_vessels": "Demo-Tanker anlegen"
         },
         "data_description": {
@@ -79,6 +83,7 @@
           "stale_timeout_minutes": "Schiffe ohne neue Daten innerhalb dieser Zeit (in Minuten) werden entfernt.",
           "max_tracked_vessels": "Die nächstgelegenen Tanker bekommen eine device_tracker-Entität (0 = keine Tracker).",
           "tracker_min_write_seconds": "Mindestabstand in Sekunden zwischen zwei gespeicherten Zuständen eines Device-Trackers (30–3600, Standard 300). Kleinere Werte bewegen die Tanker flüssiger über die Karte, lassen aber die Recorder-Datenbank schneller wachsen. Ohne Änderungen schreibt ein Tracker trotzdem alle 30 Minuten einen Heartbeat (oder nach diesem Intervall, falls es länger ist).",
+          "watchlist": "9-stellige MMSIs von Schiffen, die dich interessieren, beliebiger Typ, getrennt durch Kommas oder Zeilen (bis 200). Sobald eine Quelle eines davon empfängt, wird das Event ais_tanker_watchlist_seen ausgelöst und die Karte zeigt es mit Stern. Leer lassen zum Abschalten.",
           "enable_demo_vessels": "Fügt 3 fahrende Test-Tanker in der Andamanensee und der Straße von Malakka hinzu."
         }
       }
@@ -90,7 +95,8 @@
       "tracker_interval_out_of_range": "Das Device-Tracker-Intervall muss zwischen 30 und 3600 Sekunden liegen.",
       "no_source": "Mindestens eine Quelle aktivieren: MQTT, Pelyr-Schlüssel, Open-Waters-Token, aisstream.io-Schlüssel, AISHub-Schlüssel oder Demo-Tanker.",
       "invalid_key": "Ungültiger Schlüssel oder Token (keine Leerzeichen erlaubt).",
-      "invalid_pelyr_key": "Ein Pelyr-API-Schlüssel beginnt mit pk_."
+      "invalid_pelyr_key": "Ein Pelyr-API-Schlüssel beginnt mit pk_.",
+      "invalid_watchlist": "Ungültige Watchlist. 9-stellige MMSIs durch Kommas oder Zeilen getrennt eingeben (bis 200)."
     }
   },
   "entity": {

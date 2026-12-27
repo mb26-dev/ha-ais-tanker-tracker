@@ -101,6 +101,7 @@ class AisTankerOverviewSensor(AisTankerBaseSensor):
             "aisstream_last_message",
             "sources",
             "attributions",
+            "watchlist_vessels",
         }
     )
 
@@ -144,6 +145,10 @@ class AisTankerOverviewSensor(AisTankerBaseSensor):
             # Non tanker ships heard by the local SDR, for the card's optional layer
             "other_vessels_count": data.other_count,
             "other_vessels": data.other_vessels,
+            # Watchlist ships heard within the stale timeout (any type, no distance)
+            "watchlist_size": data.watchlist_size,
+            "watchlist_count": len(data.watchlist_vessels),
+            "watchlist_vessels": data.watchlist_vessels,
         }
         self._attr_extra_state_attributes = attributes
 

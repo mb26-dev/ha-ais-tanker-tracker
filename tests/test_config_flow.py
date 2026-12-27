@@ -13,6 +13,7 @@ from custom_components.ais_tanker.const import (
     CONF_ENABLE_DEMO_VESSELS,
     CONF_ENABLE_MQTT,
     CONF_TRACKER_MIN_WRITE_SECONDS,
+    CONF_WATCHLIST,
     DEFAULT_OPTIONS,
     DOMAIN,
 )
@@ -122,3 +123,40 @@ async def test_options_flow_legacy_entry(hass: HomeAssistant, mock_setup: AsyncM
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert entry.options[CONF_TRACKER_MIN_WRITE_SECONDS] == 600
     assert entry.options[CONF_ENABLE_DEMO_VESSELS] is True
+
+
+@pytest.mark.parametrize(
+    ("raw", "stored"),
+    [
+        ("", ""),
+        ("563000400, 567000401", "563000400\n567000401"),
+        (" 567000401\n567000401;563000400 ", "567000401\n563000400"),
+    ],
+)
+def test_validate_watchlist(raw: str, stored: str) -> None:
+    """The watchlist is stored as one MMSI per line, duplicates removed."""
+    cleaned, errors = _validate_input({**DEFAULT_OPTIONS, CONF_ENABLE_DEMO_VESSELS: True, CONF_WATCHLIST: raw})
+    assert errors == {}
+    assert cleaned[CONF_WATCHLIST] == stored
+
+
+@pytest.mark.parametrize("raw", ["12345", "563000400 MY BOAT", "<b>563000400</b>"])
+def test_validate_watchlist_invalid(raw: str) -> None:
+    """Anything but 9 digit MMSIs is an error on the watchlist field."""
+    _, errors = _validate_input({**DEFAULT_OPTIONS, CONF_ENABLE_DEMO_VESSELS: True, CONF_WATCHLIST: raw})
+    assert errors == {CONF_WATCHLIST: "invalid_watchlist"}
+
+
+async def test_options_flow_watchlist(hass: HomeAssistant, mock_setup: AsyncMock) -> None:
+    """An entry from 1.4.0 (no watchlist) gets an empty field and stores a new list."""
+    entry = make_entry(LEGACY_OPTIONS, enable_mqtt=False, enable_demo_vessels=True)
+    entry.add_to_hass(hass)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["data_schema"]({}).get(CONF_WATCHLIST) in (None, "")
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"],
+        {CONF_ENABLE_MQTT: False, CONF_ENABLE_DEMO_VESSELS: True, CONF_WATCHLIST: "563000400,567000401"},
+    )
+    await hass.async_block_till_done()
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert entry.options[CONF_WATCHLIST] == "563000400\n567000401"

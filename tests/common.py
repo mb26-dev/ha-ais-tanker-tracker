@@ -8,14 +8,17 @@ from pytest_homeassistant_custom_component.common import MockConfigEntry
 
 from custom_components.ais_tanker.const import (
     CONF_TRACKER_MIN_WRITE_SECONDS,
+    CONF_WATCHLIST,
     DEFAULT_OPTIONS,
     DEFAULT_TITLE,
     DOMAIN,
 )
 
-# Options as stored by versions before 1.2.5 (no tracker interval option)
+# Options as stored by versions before 1.2.5 (no tracker interval, no watchlist)
 LEGACY_OPTIONS: dict[str, Any] = {
-    key: value for key, value in DEFAULT_OPTIONS.items() if key != CONF_TRACKER_MIN_WRITE_SECONDS
+    key: value
+    for key, value in DEFAULT_OPTIONS.items()
+    if key not in (CONF_TRACKER_MIN_WRITE_SECONDS, CONF_WATCHLIST)
 }
 
 

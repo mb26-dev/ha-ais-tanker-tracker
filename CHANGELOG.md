@@ -1,7 +1,31 @@
 # Changelog
 
-## Unreleased
+## 1.5.0 - 2026-12-27
 
+Movement and search: trails show where the ships came from, a search field finds any ship, and a watchlist reports
+the ships you care about.
+
+- **Trails:** the track of every ship over the last minutes is drawn as a thin line in the colour of its category
+  (load state for tankers, category colour for other ships); the selected ship is drawn thicker. New card option
+  `trail_minutes` (default 60, 0 = off, up to 180). The integration keeps the positions in memory only (one point at
+  most every 30 s and only after the ship moved 25 m; jumps too fast for a ship start a new trail) and the card reads
+  them for the ships in view with the new websocket command `ais_tanker/trails`. Nothing is written to the recorder;
+  after a restart the trails start empty.
+- **Search:** new search field in the card HUD. Finds tankers, other vessels and watchlist ships by name, MMSI, IMO
+  (also `IMO 9123456`) or call sign; Enter or a click jumps to the ship and opens its details. A tanker hidden by the
+  current filter is shown again, other vessels are switched on for the view if needed.
+- **Watchlist:** new option **Watchlist (MMSI)** with up to 200 MMSIs of any ship type. Messages of these ships are
+  kept from every source, also when they are no tankers. The bus event `ais_tanker_watchlist_seen` fires when a
+  watchlist ship shows up (not again while it stays in sight, not during the first 5 minutes after a start). The event
+  data has the ship, its position and source, never a distance or bearing from home.
+- Overview sensor: new attributes `watchlist_vessels` (not recorded), `watchlist_count` and `watchlist_size`; tankers
+  and other vessels have a `watchlist` flag when a watchlist is set.
+- Radar card: watchlist ships are marked with a star in the list, the inspector and on the map (ships off the tanker
+  map get their own marker), plus a watchlist counter in the HUD. Popups open below the HUD.
+- Privacy mode: the vessel list is sorted by name instead of distance and is called "Tankers", so it no longer shows
+  which ships are near home.
+- Phone layout: long source credits are limited to two lines (scrollable) and no longer cover the chart layer buttons.
+- Diagnostics: the watchlist is redacted (it may hold your own boat); watchlist and trail counters added.
 - Dragging the map, the vessel list or the vessel details with a finger no longer switches the dashboard view when
   hass-swipe-navigation is installed. Swiping on the card header still changes the view.
 

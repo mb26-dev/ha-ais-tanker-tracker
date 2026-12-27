@@ -13,7 +13,7 @@ CARD_FILENAME: Final = "tanker-radar-card.js"
 CARD_URL_BASE: Final = "/ais_tanker_static"
 
 DEFAULT_TITLE: Final = "AIS Tanker Tracker"
-INTEGRATION_VERSION: Final = "1.4.0"
+INTEGRATION_VERSION: Final = "1.5.0"
 
 # ---------------------------------------------------------------------------
 # Config / options keys
@@ -30,6 +30,7 @@ CONF_STALE_TIMEOUT_MINUTES: Final = "stale_timeout_minutes"
 CONF_MAX_TRACKED_VESSELS: Final = "max_tracked_vessels"
 CONF_ENABLE_DEMO_VESSELS: Final = "enable_demo_vessels"
 CONF_TRACKER_MIN_WRITE_SECONDS: Final = "tracker_min_write_seconds"
+CONF_WATCHLIST: Final = "watchlist"
 
 DEFAULT_ENABLE_MQTT: Final = True
 DEFAULT_MQTT_TOPIC: Final = "ais/#"
@@ -44,6 +45,7 @@ DEFAULT_MAX_TRACKED_VESSELS: Final = 50
 DEFAULT_ENABLE_DEMO_VESSELS: Final = False
 # Entries created before 1.2.5 do not have this option and fall back to it
 DEFAULT_TRACKER_MIN_WRITE_SECONDS: Final = 300
+DEFAULT_WATCHLIST: Final = ""
 
 DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_ENABLE_MQTT: DEFAULT_ENABLE_MQTT,
@@ -58,6 +60,7 @@ DEFAULT_OPTIONS: Final[dict[str, Any]] = {
     CONF_MAX_TRACKED_VESSELS: DEFAULT_MAX_TRACKED_VESSELS,
     CONF_ENABLE_DEMO_VESSELS: DEFAULT_ENABLE_DEMO_VESSELS,
     CONF_TRACKER_MIN_WRITE_SECONDS: DEFAULT_TRACKER_MIN_WRITE_SECONDS,
+    CONF_WATCHLIST: DEFAULT_WATCHLIST,
 }
 
 # Limits for the UI
@@ -219,6 +222,35 @@ ZONE_REASON_LOST: Final = "lost"
 ZONE_EVENT_WARMUP_SECONDS: Final = 300
 # Dispatcher signal for the event entities, formatted with the config entry id
 SIGNAL_ZONE_EVENT: Final = "ais_tanker_zone_event_{entry_id}"
+
+# ---------------------------------------------------------------------------
+# Watchlist
+# ---------------------------------------------------------------------------
+# Bus event fired when a ship of the watchlist shows up (any ship type, any
+# source). The data holds the ship and its position, never a distance or a
+# bearing from home.
+EVENT_WATCHLIST_SEEN: Final = "ais_tanker_watchlist_seen"
+WATCHLIST_REASON_APPEARED: Final = "appeared"
+MAX_WATCHLIST: Final = 200
+MAX_OVERVIEW_WATCHLIST: Final = MAX_WATCHLIST
+
+# ---------------------------------------------------------------------------
+# Trails (recent track of each ship, memory only, never in the recorder)
+# ---------------------------------------------------------------------------
+TRAIL_MAX_MINUTES: Final = 180
+TRAIL_DEFAULT_MINUTES: Final = 60
+# A new point is kept at most every 30 s and only when the ship moved 25 m
+TRAIL_MIN_SPACING_SECONDS: Final = 30
+TRAIL_MIN_MOVE_M: Final = 25.0
+# A jump faster than this (bad position, two ships with one MMSI) starts a
+# new trail instead of drawing a line across the map
+TRAIL_MAX_SPEED_KNOTS: Final = 60.0
+TRAIL_JUMP_MIN_M: Final = 2000.0
+TRAIL_MAX_POINTS: Final = TRAIL_MAX_MINUTES * 60 // TRAIL_MIN_SPACING_SECONDS
+TRAIL_MAX_VESSELS: Final = 2000
+# Websocket command the card uses to read the trails of the visible ships
+WS_TYPE_TRAILS: Final = "ais_tanker/trails"
+WS_TRAILS_MAX_MMSI: Final = 2000
 
 # Persistent cache of static vessel data (survives restarts and reloads)
 STORAGE_VERSION: Final = 1

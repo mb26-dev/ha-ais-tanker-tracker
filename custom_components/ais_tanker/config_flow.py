@@ -38,6 +38,7 @@ from .const import (
     CONF_PELYR_API_KEY,
     CONF_STALE_TIMEOUT_MINUTES,
     CONF_TRACKER_MIN_WRITE_SECONDS,
+    CONF_WATCHLIST,
     DEFAULT_OPTIONS,
     DEFAULT_TITLE,
     DOMAIN,
@@ -49,6 +50,7 @@ from .const import (
     MIN_TRACKER_WRITE_SECONDS,
 )
 from .coordinator import parse_zones
+from .watchlist import parse_watchlist
 
 
 def _valid_subscribe_topic(topic: str) -> bool:
@@ -149,6 +151,10 @@ def _build_schema(values: Mapping[str, Any]) -> vol.Schema:
                     unit_of_measurement="s",
                 )
             ),
+            vol.Optional(
+                CONF_WATCHLIST,
+                description={"suggested_value": values.get(CONF_WATCHLIST, "")},
+            ): TextSelector(TextSelectorConfig(multiline=True)),
             vol.Required(
                 CONF_ENABLE_DEMO_VESSELS,
                 default=bool(values[CONF_ENABLE_DEMO_VESSELS]),
@@ -178,6 +184,7 @@ def _validate_input(user_input: Mapping[str, Any]) -> tuple[dict[str, Any], dict
             user_input.get(CONF_MAX_TRACKED_VESSELS, DEFAULT_OPTIONS[CONF_MAX_TRACKED_VESSELS])
         ),
         CONF_ENABLE_DEMO_VESSELS: bool(user_input.get(CONF_ENABLE_DEMO_VESSELS, False)),
+        CONF_WATCHLIST: str(user_input.get(CONF_WATCHLIST) or "").strip(),
         CONF_TRACKER_MIN_WRITE_SECONDS: int(
             user_input.get(
                 CONF_TRACKER_MIN_WRITE_SECONDS, DEFAULT_OPTIONS[CONF_TRACKER_MIN_WRITE_SECONDS]
@@ -199,6 +206,14 @@ def _validate_input(user_input: Mapping[str, Any]) -> tuple[dict[str, Any], dict
         parse_zones(cleaned[CONF_AISHUB_ZONES])
     except ValueError:
         errors[CONF_AISHUB_ZONES] = "invalid_zones"
+
+    try:
+        watchlist = parse_watchlist(cleaned[CONF_WATCHLIST])
+    except ValueError:
+        errors[CONF_WATCHLIST] = "invalid_watchlist"
+    else:
+        # Stored in a normal form: one MMSI per line
+        cleaned[CONF_WATCHLIST] = "\n".join(str(mmsi) for mmsi in watchlist)
 
     if cleaned[CONF_AISHUB_SCAN_INTERVAL] < AISHUB_MIN_INTERVAL_SECONDS:
         errors[CONF_AISHUB_SCAN_INTERVAL] = "scan_interval_too_low"
