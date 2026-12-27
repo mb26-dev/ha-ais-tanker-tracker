@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mb26-dev/ha-ais-tanker-tracker/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-ais-tanker-tracker/main/.github/badge-release.svg" alt="Release v1.4.0"></a>
+  <a href="https://github.com/mb26-dev/ha-ais-tanker-tracker/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-ais-tanker-tracker/main/.github/badge-release.svg" alt="Release v1.5.0"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5?style=flat-square&logo=home-assistant&logoColor=white" alt="Home Assistant">
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=mb26-dev&repository=ha-ais-tanker-tracker&category=integration"><img src="https://img.shields.io/badge/HACS-Default-41BDF5?style=flat-square" alt="HACS Default"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
@@ -33,6 +33,9 @@ AIS Tanker Tracker filters the AIS traffic around you (or around any sea area yo
 - **Tanker classification**: AIS tanker category (general / hazardous cat A-D), size class by length (Coastal/Bunker, Handysize/MR, Panamax/Aframax, Suezmax, VLCC/ULCC)
 - **Laden / Ballast estimate** from reported draught vs. ship length
 - **Zone events**: `ais_tanker_zone_entered` / `ais_tanker_zone_left` events plus one event entity per zone, for automations without templates
+- **Trails**: the track of every ship over the last minutes as a thin line on the card, kept in memory only
+- **Search**: find any ship by name, MMSI, IMO or call sign and jump to it
+- **Watchlist**: an event when a ship you care about shows up, whatever its type (see [Watchlist](#watchlist))
 - **Entities**: one overview sensor with all vessels as attributes, counters for local and global sources, and a `device_tracker` for the nearest N tankers (so they appear on the standard HA map and in automations)
 - **Persistent ship database**: ship type, name and dimensions are cached on disk, so tankers are recognised immediately after a restart instead of waiting for the next static AIS message (sent only every 6 minutes)
 - **Bundled Lovelace card** `custom:tanker-radar-card`, loaded automatically, no extra resource needed
@@ -56,6 +59,9 @@ The card shows:
 - Credits of the online sources in the map corner and the data source of every ship in the inspector
 - Quick jumps: Home, Andaman & Malacca, Singapore Strait, Strait of Hormuz, Suez Canal, Fit All
 - Filters: All / Laden only / Local RF only
+- Search field: name, MMSI, IMO or call sign, Enter jumps to the ship
+- Trails of the last 60 minutes in the colour of the ship (adjustable, 0 = off)
+- Watchlist ships with a star, also when they are no tankers
 - Three chart layers: Esri satellite, Esri ocean bathymetry, dark tactical, each with OpenSeaMap seamarks
 - Range rings around home (10 / 25 / 50 km)
 - Vessel inspector: hull profile with draught gauge, compass with COG / HDG, speed, dimensions, destination, ETA, size class, distance and bearing from home
@@ -104,6 +110,7 @@ Everything is set in the UI. All fields can be changed later under **Configure**
 | Stale timeout | Ships without an update for this long are removed (default 30 min) |
 | Maximum device trackers | Nearest N tankers that get a `device_tracker` (default 50, 0 = none) |
 | Device tracker update interval | Minimum seconds between two recorded tracker states, 30-3600 (default 300). Lower = smoother movement on the map, but a faster growing database |
+| Watchlist (MMSI) | Up to 200 ships of any type you want to be told about, see [Watchlist](#watchlist). Empty = disabled |
 | Create demo tankers | Three simulated tankers in the Strait of Malacca, useful to try the card without any data source |
 
 ### Zones
@@ -135,6 +142,9 @@ show lots of ships; remote areas, open ocean and some straits may show **nothing
 This is a limit of the free data, not of the integration. Your own receiver is the only way to guarantee coverage of your area.
 
 ## Data sources
+
+**Every user needs their own key.** The integration has no shared key: you create your own free Pelyr key or Open Waters
+token, and the limits of that plan apply to you.
 
 | Source | What you need | Free plan | Licence / credit |
 |---|---|---|---|
@@ -204,7 +214,7 @@ navigation are not shown. Other vessels never create device trackers, sensors or
 
 | Entity | Content |
 |---|---|
-| `sensor.ais_tanker_overview` | Number of active tankers. Attributes: `vessels` (list with all data, up to 500), `other_vessels` (non tanker ships from your own SDR, up to 200) and `other_vessels_count`, counters per source, `sources` (status of every stream), `attributions`, feed status of MQTT / AISHub |
+| `sensor.ais_tanker_overview` | Number of active tankers. Attributes: `vessels` (list with all data, up to 500), `other_vessels` (non tanker ships from your own SDR, up to 200) and `other_vessels_count`, `watchlist_vessels` / `watchlist_count` / `watchlist_size`, counters per source, `sources` (status of every stream), `attributions`, feed status of MQTT / AISHub |
 | `sensor.ais_tanker_local_count` | Tankers received by the local SDR |
 | `sensor.ais_tanker_global_count` | Tankers from Pelyr, Open Waters, aisstream.io and AISHub |
 | `sensor.ais_tanker_pelyr_status`, `sensor.ais_tanker_open_waters_status`, `sensor.ais_tanker_aisstream_status` | State of each stream: `disabled`, `connecting`, `connected`, `ended` or `error`, with details, message counter and last message as attributes (diagnostic entities) |
@@ -223,6 +233,30 @@ triggers:
          | selectattr('distance_km', 'le', 25)
          | list | count > 0 }}
 ```
+
+## Watchlist
+
+Enter up to 200 MMSIs in the option **Watchlist (MMSI)**, one per line or separated by commas. The ships can be of any
+type and are kept from every source you use. On the card they get a star, and the event `ais_tanker_watchlist_seen`
+fires when one of them shows up. It does not fire again while the ship stays in sight, and not during the first
+5 minutes after a start.
+
+```yaml
+alias: Watchlist ship in sight
+triggers:
+  - trigger: event
+    event_type: ais_tanker_watchlist_seen
+actions:
+  - action: persistent_notification.create
+    data:
+      message: "{{ trigger.event.data.name }} is in sight ({{ trigger.event.data.category_label }})"
+mode: queued
+```
+
+The event data has `mmsi`, `name`, `category`, `category_label`, `lat`, `lon`, `speed_knots`, `course`, `destination`,
+`source`, `last_seen` and more, but never a distance or bearing from your home.
+
+An online source only reports what its stations hear in your zones. A ship far outside of them does not show up.
 
 ## Zone events
 
@@ -337,6 +371,7 @@ show_vessel_list: true
 auto_fit: true
 privacy_mode: false
 show_other_vessels: false
+trail_minutes: 60
 ```
 
 | Option | Default | Description |
@@ -349,10 +384,11 @@ show_other_vessels: false
 | `center` | home | Optional start position `[lat, lon]` |
 | `focus_mmsi` | - | Optional: open the inspector for this ship on load |
 | `show_range_rings` | `true` | Range rings around home |
-| `show_vessel_list` | `true` | Nearest-tankers strip |
+| `show_vessel_list` | `true` | Nearest-tankers strip (sorted by name in privacy mode) |
 | `auto_fit` | `true` | Zoom to all tankers if none is near home |
 | `privacy_mode` | `false` | Hide home marker, range rings, distance and bearing |
 | `show_other_vessels` | `false` | Start with the other vessels (ferries, cargo, boats from your own SDR) shown. The **Other Vessels** button switches them on and off; the choice is remembered per browser |
+| `trail_minutes` | `60` | Length of the trails in minutes, `0` switches them off, up to `180`. After a restart of Home Assistant the trails start empty |
 
 If you used an earlier manual copy of the card, remove its dashboard resource to avoid loading it twice.
 
@@ -365,6 +401,7 @@ estimate: crews do not always update the draught, so treat it as an indication, 
 ## Privacy and data
 
 - The integration only contacts the online sources you configured: Pelyr, Open Waters AIS and aisstream.io (subscriptions with your zones, cut to the plan limits) and AISHub (zone requests).
+- The trails are kept in memory only and never written to disk. The watchlist is redacted in the diagnostics file.
 - API keys and tokens never appear in URLs, logs or the diagnostics file.
 - The card and the bundled Leaflet 1.9.4 library are served by the integration itself; no code is loaded from a CDN. Only the map tiles come from Esri and OpenSeaMap.
 - Your API keys are stored in the Home Assistant config entry.
