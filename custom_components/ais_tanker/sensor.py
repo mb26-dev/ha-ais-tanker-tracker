@@ -2,16 +2,29 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from dataclasses import dataclass
+import time
 from typing import Any
 
-from homeassistant.components.sensor import SensorDeviceClass, SensorEntity, SensorStateClass
-from homeassistant.const import EntityCategory
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import EntityCategory, UnitOfLength
 from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers import entity_registry as er
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
+from homeassistant.util import dt as dt_util
 
 from .const import (
+    DOMAIN,
     MAX_OVERVIEW_VESSELS,
+    OVERVIEW_MIN_WRITE_SECONDS,
+    RECEIVER_MIN_WRITE_SECONDS,
     SOURCE_AISSTREAM,
     SOURCE_OPENWATERS,
     SOURCE_PELYR,
@@ -24,8 +37,54 @@ from .coordinator import (
     AisTankerData,
     service_device_info,
 )
+from .receiver import Contact, ReceiverStats
 
 UNIT_VESSELS = "vessels"
+UNIT_MESSAGES = "messages"
+
+
+@dataclass(frozen=True, kw_only=True)
+class ReceiverSensorDescription(SensorEntityDescription):
+    """Sensor of the local receiver: a counter or the distance of a far ship."""
+
+    count: Callable[[ReceiverStats], int] | None = None
+    contact: Callable[[ReceiverStats], Contact | None] | None = None
+
+
+RECEIVER_SENSORS: tuple[ReceiverSensorDescription, ...] = (
+    ReceiverSensorDescription(
+        key="receiver_messages_today",
+        icon="mdi:message-processing-outline",
+        native_unit_of_measurement=UNIT_MESSAGES,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        count=lambda stats: stats.messages_today,
+    ),
+    ReceiverSensorDescription(
+        key="receiver_vessels_today",
+        icon="mdi:ferry",
+        native_unit_of_measurement=UNIT_VESSELS,
+        state_class=SensorStateClass.TOTAL_INCREASING,
+        count=lambda stats: stats.vessels_today,
+    ),
+    ReceiverSensorDescription(
+        key="receiver_farthest_today",
+        icon="mdi:map-marker-distance",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        contact=lambda stats: stats.farthest_today,
+    ),
+    ReceiverSensorDescription(
+        key="receiver_record_range",
+        icon="mdi:trophy-outline",
+        device_class=SensorDeviceClass.DISTANCE,
+        native_unit_of_measurement=UnitOfLength.KILOMETERS,
+        state_class=SensorStateClass.MEASUREMENT,
+        suggested_display_precision=1,
+        contact=lambda stats: stats.record,
+    ),
+)
 
 
 async def async_setup_entry(
@@ -35,19 +94,64 @@ async def async_setup_entry(
 ) -> None:
     """Set up the sensors."""
     coordinator = entry.runtime_data
-    async_add_entities(
-        [
-            AisTankerOverviewSensor(coordinator, entry),
-            AisTankerLocalCountSensor(coordinator, entry),
-            AisTankerGlobalCountSensor(coordinator, entry),
-            AisTankerSourceStatusSensor(coordinator, entry, SOURCE_PELYR),
-            AisTankerSourceStatusSensor(coordinator, entry, SOURCE_OPENWATERS),
-            AisTankerSourceStatusSensor(coordinator, entry, SOURCE_AISSTREAM),
-        ]
-    )
+    entities: list[SensorEntity] = [
+        AisTankerOverviewSensor(coordinator, entry),
+        AisTankerLocalCountSensor(coordinator, entry),
+        AisTankerGlobalCountSensor(coordinator, entry),
+        AisTankerSourceStatusSensor(coordinator, entry, SOURCE_PELYR),
+        AisTankerSourceStatusSensor(coordinator, entry, SOURCE_OPENWATERS),
+        AisTankerSourceStatusSensor(coordinator, entry, SOURCE_AISSTREAM),
+    ]
+    if coordinator.receiver_enabled:
+        entities.extend(
+            AisTankerReceiverSensor(coordinator, entry, description)
+            for description in RECEIVER_SENSORS
+        )
+    else:
+        registry = er.async_get(hass)
+        for description in RECEIVER_SENSORS:
+            entity_id = registry.async_get_entity_id(
+                "sensor", DOMAIN, f"{entry.entry_id}_{description.key}"
+            )
+            if entity_id is not None:
+                registry.async_remove(entity_id)
+    async_add_entities(entities)
 
 
-class AisTankerBaseSensor(CoordinatorEntity[AisTankerCoordinator], SensorEntity):
+class ThrottledSensor(CoordinatorEntity[AisTankerCoordinator], SensorEntity):
+    """Sensor that writes its state at most once per _min_write_seconds.
+
+    The coordinator updates at least every 15 seconds, so a skipped change is
+    written soon after the time is over.
+    """
+
+    _min_write_seconds: float = 0
+    _last_write: float | None = None
+    _last_available: bool = True
+
+    @callback
+    def _update_from_data(self) -> None:
+        """Update entity attributes from the coordinator data."""
+        raise NotImplementedError
+
+    @callback
+    def _handle_coordinator_update(self) -> None:
+        """Handle updated data from the coordinator."""
+        now = time.monotonic()
+        available = self.available
+        if (
+            self._last_write is not None
+            and available == self._last_available
+            and now - self._last_write < self._min_write_seconds
+        ):
+            return
+        self._last_write = now
+        self._last_available = available
+        self._update_from_data()
+        super()._handle_coordinator_update()
+
+
+class AisTankerBaseSensor(ThrottledSensor):
     """Common base for all AIS tanker sensors."""
 
     _attr_has_entity_name = True
@@ -74,22 +178,12 @@ class AisTankerBaseSensor(CoordinatorEntity[AisTankerCoordinator], SensorEntity)
         """Return the current snapshot (never None)."""
         return self.coordinator.data if self.coordinator.data is not None else AisTankerData()
 
-    @callback
-    def _update_from_data(self) -> None:
-        """Update entity attributes from the coordinator data."""
-        raise NotImplementedError
-
-    @callback
-    def _handle_coordinator_update(self) -> None:
-        """Handle updated data from the coordinator."""
-        self._update_from_data()
-        super()._handle_coordinator_update()
-
 
 class AisTankerOverviewSensor(AisTankerBaseSensor):
     """Central hub sensor, data source for the Lovelace card."""
 
     _attr_icon = "mdi:radar"
+    _min_write_seconds = OVERVIEW_MIN_WRITE_SECONDS
     _unrecorded_attributes = frozenset(
         {
             "vessels",
@@ -238,3 +332,44 @@ class AisTankerSourceStatusSensor(CoordinatorEntity[AisTankerCoordinator], Senso
         """Handle updated data from the coordinator."""
         self._update_from_data()
         super()._handle_coordinator_update()
+
+
+class AisTankerReceiverSensor(ThrottledSensor):
+    """Statistics of the local receiver."""
+
+    entity_description: ReceiverSensorDescription
+    _attr_has_entity_name = True
+    _min_write_seconds = RECEIVER_MIN_WRITE_SECONDS
+
+    def __init__(
+        self,
+        coordinator: AisTankerCoordinator,
+        entry: AisTankerConfigEntry,
+        description: ReceiverSensorDescription,
+    ) -> None:
+        """Initialize the receiver sensor."""
+        super().__init__(coordinator)
+        self.entity_description = description
+        self._attr_translation_key = description.key
+        self._attr_unique_id = f"{entry.entry_id}_{description.key}"
+        self.entity_id = f"sensor.ais_tanker_{description.key}"
+        self._attr_device_info = service_device_info(entry.entry_id)
+        self._update_from_data()
+
+    @callback
+    def _update_from_data(self) -> None:
+        """Update state and attributes."""
+        stats = self.coordinator.receiver
+        description = self.entity_description
+        if description.count is not None:
+            self._attr_native_value = description.count(stats)
+            return
+        contact = description.contact(stats) if description.contact is not None else None
+        self._attr_native_value = contact.km if contact is not None else None
+        self._attr_extra_state_attributes = {
+            "name": contact.name if contact is not None else None,
+            "mmsi": contact.mmsi if contact is not None else None,
+            "time": (
+                dt_util.utc_from_timestamp(contact.ts).isoformat() if contact is not None else None
+            ),
+        }

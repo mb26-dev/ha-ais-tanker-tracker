@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/mb26-dev/ha-ais-tanker-tracker/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-ais-tanker-tracker/main/.github/badge-release.svg" alt="Release v1.5.0"></a>
+  <a href="https://github.com/mb26-dev/ha-ais-tanker-tracker/releases"><img src="https://raw.githubusercontent.com/mb26-dev/ha-ais-tanker-tracker/main/.github/badge-release.svg" alt="Release v1.6.0"></a>
   <img src="https://img.shields.io/badge/Home%20Assistant-2025.1%2B-41BDF5?style=flat-square&logo=home-assistant&logoColor=white" alt="Home Assistant">
   <a href="https://my.home-assistant.io/redirect/hacs_repository/?owner=mb26-dev&repository=ha-ais-tanker-tracker&category=integration"><img src="https://img.shields.io/badge/HACS-Default-41BDF5?style=flat-square" alt="HACS Default"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-green" alt="License MIT"></a>
@@ -27,7 +27,7 @@ AIS Tanker Tracker filters the AIS traffic around you (or around any sea area yo
   - **[Pelyr](https://pelyr.com)**: free real time stream for non-commercial use (API key)
   - **[Open Waters AIS](https://openwaters.io/ais/)**: free real time stream, personal token without an account
   - **[AISHub](https://www.aishub.net)**: data exchange for station owners who share their own feed
-  - **[aisstream.io](https://aisstream.io)**: switched off on **31 December 2026**, supported until then
+  - **[aisstream.io](https://aisstream.io)**: switched off on **31 December 2026**, no longer contacted
   - When several sources report the same ship: your own receiver first, between the online streams the newest position wins
 - **Status per source**: connected / ended / error as sensors, repair hints in Home Assistant and a hint on the card instead of an empty map
 - **Tanker classification**: AIS tanker category (general / hazardous cat A-D), size class by length (Coastal/Bunker, Handysize/MR, Panamax/Aframax, Suezmax, VLCC/ULCC)
@@ -35,6 +35,7 @@ AIS Tanker Tracker filters the AIS traffic around you (or around any sea area yo
 - **Zone events**: `ais_tanker_zone_entered` / `ais_tanker_zone_left` events plus one event entity per zone, for automations without templates
 - **Trails**: the track of every ship over the last minutes as a thin line on the card, kept in memory only
 - **Search**: find any ship by name, MMSI, IMO or call sign and jump to it
+- **Receiver statistics and range diagram**: messages, ships, farthest ship and record of your own receiver, plus a polar plot that shows where your antenna is blind (see [Receiver statistics](#receiver-statistics))
 - **Watchlist**: an event when a ship you care about shows up, whatever its type (see [Watchlist](#watchlist))
 - **Entities**: one overview sensor with all vessels as attributes, counters for local and global sources, and a `device_tracker` for the nearest N tankers (so they appear on the standard HA map and in automations)
 - **Persistent ship database**: ship type, name and dimensions are cached on disk, so tankers are recognised immediately after a restart instead of waiting for the next static AIS message (sent only every 6 minutes)
@@ -42,6 +43,14 @@ AIS Tanker Tracker filters the AIS traffic around you (or around any sea area yo
 - **100% UI configuration**: config flow + options flow, no YAML
 
 ## 📸 Screenshots
+
+**New ship icons and legend** (since 1.6.0): a coloured ring shows the load state of every tanker
+
+![Ship icons and legend](https://raw.githubusercontent.com/mb26-dev/ha-ais-tanker-tracker/main/images/icons-legend.jpg)
+
+**Receiver range** (since 1.6.0): the farthest ship per direction, example data
+
+<img src="https://raw.githubusercontent.com/mb26-dev/ha-ais-tanker-tracker/main/images/receiver-range.jpg" width="380" alt="Receiver range">
 
 **Trails and search** (since 1.5.0): where every ship came from, and any ship found by name, MMSI, IMO or call sign
 
@@ -57,7 +66,9 @@ AIS Tanker Tracker filters the AIS traffic around you (or around any sea area yo
 
 The card shows:
 
-- Rotating SVG tanker markers coloured by load state, with wake for moving ships
+- Detailed ship icons turned to the heading, tankers with a ring in the colour of the load state and a wake when moving
+- Legend with all icons and colours
+- Range diagram of your own receiver
 - HUD with live status of every feed (RF / PELYR / OW / AISSTREAM / AISHUB) and counters (total, local, global, laden, ballast)
 - A hint on the map when data is missing (for example after the aisstream.io shutdown) instead of an empty map
 - Credits of the online sources in the map corner and the data source of every ship in the inspector
@@ -71,7 +82,7 @@ The card shows:
 - Vessel inspector: hull profile with draught gauge, compass with COG / HDG, speed, dimensions, destination, ETA, size class, distance and bearing from home
 - Nearest-tankers strip at the bottom
 - Visual editor in the dashboard UI
-- **Privacy mode** for screenshots: hides home marker, range rings, distance and bearing (all screenshots above were taken with it)
+- **Privacy mode** for screenshots: hides home marker, range rings, receiver range, distance and bearing (the map screenshots above were taken with it)
 
 ## Installation
 
@@ -107,7 +118,7 @@ Everything is set in the UI. All fields can be changed later under **Configure**
 | MQTT topic | Default `ais/#` |
 | Pelyr API key | Free key from [dashboard.pelyr.com](https://dashboard.pelyr.com) (starts with `pk_`). Empty = disabled |
 | Open Waters AIS token | Free personal token from [openwaters.io/ais/token](https://openwaters.io/ais/token), no account needed. Empty = disabled |
-| aisstream.io API key | Only until 31 December 2026, see [Data sources](#data-sources). Empty = disabled |
+| aisstream.io API key | No longer used since 1 January 2027, see [Data sources](#data-sources). Empty = disabled |
 | AISHub username / API key | Only for AISHub members (you need to share your own receiver). Empty = disabled |
 | Zones | Sea areas for Pelyr, Open Waters, aisstream.io and AISHub. Empty = 3 degree box around your home location |
 | AISHub request interval | Seconds between AISHub requests, minimum 65 (AISHub allows one request per minute) |
@@ -167,10 +178,8 @@ How the integration uses them:
   `Authorization` header only, never in a URL. Pelyr data is only shown in your Home Assistant and left out of the
   diagnostics file, because the licence does not allow passing it on.
 - **Open Waters AIS** speaks the aisstream.io protocol on `wss://ais.openwaters.io/v0/stream`.
-- **aisstream.io** stops on 31 December 2026 and existing keys stop working. From 1 January 2027 (UTC) the integration
-  does not connect any more, the source status shows `ended`, a repair hint asks you to remove the key, and the card
-  shows a hint instead of an empty map. Before that date a repair hint appears if aisstream.io is your only online
-  source. Repeated connection failures also stop the reconnect attempts after a while instead of retrying forever.
+- **aisstream.io** stopped on 31 December 2026. The integration does not connect to it any more, the source status shows
+  `ended`, a repair hint asks you to remove an old key, and the card shows a hint instead of an empty map.
 - Each stream has a status sensor (`disabled`, `connecting`, `connected`, `ended`, `error`). A rejected key or token
   stops that source and creates a repair issue; saving the options reconnects.
 
@@ -198,27 +207,41 @@ Tip: feed your station to AISHub as well. Station owners get an AISHub API key i
 
 Your receiver hears much more than tankers: ferries, speed boats, cargo ships, fishing boats and yachts. Since 1.3.0
 the integration keeps these ships too (only from your own SDR, never from the global feeds) and the radar card shows
-them on demand with the **Other Vessels** button. Each category has its own top-view ship icon and colour:
+them on demand with the **Other Vessels** button. Each category has its own top-view ship icons and colour:
 
 | Category | AIS ship types | Colour |
 |---|---|---|
-| Ferry / Passenger | 60-69 | pink |
+| Ferry / Passenger | 60-69 | blue |
 | High speed craft | 20-29, 40-49 | violet |
 | Cargo | 70-79 | orange |
 | Fishing | 30 | green |
 | Sailing / Pleasure | 36, 37 | white |
-| Tug / Pilot / Service | 31-34, 50-59 | dark orange |
+| Pilot / Tug / Service | 31-34, 50-59 | yellow |
 | Military | 35 | grey |
-| Other / Unknown | 90-99, not sent yet | light blue / light grey |
+| Other / Unknown | 90-99, not sent yet | blue / light grey |
 
 Click a ship for name, flag, speed, course, length, destination and when it was last heard. Base stations and aids to
 navigation are not shown. Other vessels never create device trackers, sensors or zone events.
+
+### Receiver statistics
+
+With **Use local AIS-catcher via MQTT** on, the integration counts what your own receiver hears:
+
+- **Messages and ships today**, **farthest ship today** and the **record range** as sensors
+- **Range** button on the card: the farthest ship per 10 degree direction of the last 7 days, today as a yellow line.
+  Empty directions show where hills, buildings or the antenna position block the signal, or where no ships are.
+
+A distance counts when a second report of the same ship within 30 minutes confirms it. Messages repeated by another
+station, base stations and positions more than 500 km away do not count. The statistics start with version 1.6.0 and
+are kept over restarts. If you move your home location by more than 1 km, the ranges start again.
 
 ## Entities
 
 | Entity | Content |
 |---|---|
 | `sensor.ais_tanker_overview` | Number of active tankers. Attributes: `vessels` (list with all data, up to 500), `other_vessels` (non tanker ships from your own SDR, up to 200) and `other_vessels_count`, `watchlist_vessels` / `watchlist_count` / `watchlist_size`, counters per source, `sources` (status of every stream), `attributions`, feed status of MQTT / AISHub |
+| `sensor.ais_tanker_receiver_messages_today`, `sensor.ais_tanker_receiver_vessels_today` | AIS messages and different ships heard by your own receiver since midnight |
+| `sensor.ais_tanker_receiver_farthest_today`, `sensor.ais_tanker_receiver_record_range` | Distance to the farthest ship of today and ever, with `name`, `mmsi` and `time` |
 | `sensor.ais_tanker_local_count` | Tankers received by the local SDR |
 | `sensor.ais_tanker_global_count` | Tankers from Pelyr, Open Waters, aisstream.io and AISHub |
 | `sensor.ais_tanker_pelyr_status`, `sensor.ais_tanker_open_waters_status`, `sensor.ais_tanker_aisstream_status` | State of each stream: `disabled`, `connecting`, `connected`, `ended` or `error`, with details, message counter and last message as attributes (diagnostic entities) |
@@ -343,7 +366,8 @@ Removing a zone in the options also removes its event entity.
 
 The integration is built to keep the recorder small:
 
-- The `vessels` list of the overview sensor and its message counters are excluded from the recorder.
+- The `vessels` list of the overview sensor and its message counters are excluded from the recorder, and the sensor is
+  written at most every 30 seconds.
 - Device trackers write a new state at most every 5 minutes (plus a 30 minute heartbeat), and their fast-changing
   attributes (speed, course, heading, distance, bearing, last seen) are not recorded. The interval can be changed in
   the options (**Device tracker update interval**, 30-3600 seconds).
@@ -390,7 +414,7 @@ trail_minutes: 60
 | `show_range_rings` | `true` | Range rings around home |
 | `show_vessel_list` | `true` | Nearest-tankers strip (sorted by name in privacy mode) |
 | `auto_fit` | `true` | Zoom to all tankers if none is near home |
-| `privacy_mode` | `false` | Hide home marker, range rings, distance and bearing |
+| `privacy_mode` | `false` | Hide home marker, range rings, receiver range, distance and bearing |
 | `show_other_vessels` | `false` | Start with the other vessels (ferries, cargo, boats from your own SDR) shown. The **Other Vessels** button switches them on and off; the choice is remembered per browser |
 | `trail_minutes` | `60` | Length of the trails in minutes, `0` switches them off, up to `180`. After a restart of Home Assistant the trails start empty |
 
@@ -406,6 +430,7 @@ estimate: crews do not always update the draught, so treat it as an indication, 
 
 - The integration only contacts the online sources you configured: Pelyr, Open Waters AIS and aisstream.io (subscriptions with your zones, cut to the plan limits) and AISHub (zone requests).
 - The trails are kept in memory only and never written to disk. The watchlist is redacted in the diagnostics file.
+- The receiver statistics (distances, no positions of ships) are stored in `.storage/ais_tanker.receiver_stats` and never leave your Home Assistant. The diagnostics file only has the message and ship counters.
 - API keys and tokens never appear in URLs, logs or the diagnostics file.
 - The card and the bundled Leaflet 1.9.4 library are served by the integration itself; no code is loaded from a CDN. Only the map tiles come from Esri and OpenSeaMap.
 - Your API keys are stored in the Home Assistant config entry.

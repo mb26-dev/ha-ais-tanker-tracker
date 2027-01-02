@@ -139,6 +139,18 @@
           "ended": "Beendet",
           "error": "Fehler"
         }
+      },
+      "receiver_messages_today": {
+        "name": "Empfänger Meldungen heute"
+      },
+      "receiver_vessels_today": {
+        "name": "Empfänger Schiffe heute"
+      },
+      "receiver_farthest_today": {
+        "name": "Empfänger entferntestes Schiff heute"
+      },
+      "receiver_record_range": {
+        "name": "Empfänger Rekordreichweite"
       }
     },
     "event": {

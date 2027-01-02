@@ -1,5 +1,27 @@
 # Changelog
 
+## 1.6.0 - 2027-01-02
+
+Your own receiver in numbers, new ship icons, and much less traffic to your browsers.
+
+- **Receiver statistics:** four new sensors from your own AIS-catcher messages: `sensor.ais_tanker_receiver_messages_today`,
+  `sensor.ais_tanker_receiver_vessels_today`, `sensor.ais_tanker_receiver_farthest_today` and
+  `sensor.ais_tanker_receiver_record_range` (the last two with the ship name, MMSI and time as attributes). They survive
+  a restart, start at zero at midnight and are written at most once a minute. Only created when the MQTT source is on.
+- **Range diagram:** the new **Range** button shows the farthest ship per 10 degree direction of the last 7 days as a
+  polar plot, with today on top. It shows at a glance where your antenna is blind. A distance counts once a second
+  report of the same ship confirms it, so a single corrupt message sets no record; repeated messages do not count.
+- **New ship icons:** detailed top-view icons for tankers and eleven other kinds of ships. Pilot boats, tugs and work
+  boats now have icons of their own. Tankers have a coloured ring for the load state (red laden, green ballast, yellow
+  partial or unknown).
+- **Legend:** new **Legend** button with all icons and colours. The colours of the other vessels now match their icons.
+- **Less load:** the overview sensor (several hundred KB with many ships) is written at most every 30 seconds instead of
+  every 5 seconds. Every open dashboard received it each time, also without the radar card. Zone events, watchlist
+  events and device trackers are as fast as before.
+- Privacy mode hides the range button and diagram. Diagnostics contain the message and ship counters, never a range.
+- Phone layout: the zoom buttons no longer cover the vessel details.
+- New websocket command `ais_tanker/range`.
+
 ## 1.5.0 - 2026-12-27
 
 Movement and search: trails show where the ships came from, a search field finds any ship, and a watchlist reports

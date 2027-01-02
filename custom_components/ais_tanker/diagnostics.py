@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from homeassistant.components.diagnostics import async_redact_data
+from homeassistant.components.diagnostics import REDACTED, async_redact_data
 from homeassistant.core import HomeAssistant
 
 from .const import (
@@ -73,6 +73,13 @@ async def async_get_config_entry_diagnostics(
         "trails": {
             "vessels": len(coordinator.trails) if hasattr(coordinator, "trails") else None,
             "points": coordinator.trails.points_total if hasattr(coordinator, "trails") else None,
+        },
+        # The ranges tell where the receiver stands, so only the counters are included
+        "receiver": {
+            "enabled": coordinator.receiver_enabled,
+            "messages_today": coordinator.receiver.messages_today,
+            "vessels_today": coordinator.receiver.vessels_today,
+            "range": REDACTED,
         },
         "zone_events": {
             "fired_total": getattr(coordinator, "zone_events_total", None),

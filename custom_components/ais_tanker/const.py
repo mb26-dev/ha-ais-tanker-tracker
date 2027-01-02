@@ -13,7 +13,7 @@ CARD_FILENAME: Final = "tanker-radar-card.js"
 CARD_URL_BASE: Final = "/ais_tanker_static"
 
 DEFAULT_TITLE: Final = "AIS Tanker Tracker"
-INTEGRATION_VERSION: Final = "1.5.0"
+INTEGRATION_VERSION: Final = "1.6.0"
 
 # ---------------------------------------------------------------------------
 # Config / options keys
@@ -183,6 +183,11 @@ DATA_AISHUB_LAST_REQUEST: Final = "aishub_last_request_monotonic"
 # ---------------------------------------------------------------------------
 COORDINATOR_INTERVAL_SECONDS: Final = 15
 PUSH_DEBOUNCE_SECONDS: Final = 5
+# The overview sensor carries all ships as attributes (several hundred KB) and every
+# state write goes to every connected browser, so it is written less often
+OVERVIEW_MIN_WRITE_SECONDS: Final = 30
+# Receiver statistics change with every message, keep the recorder small
+RECEIVER_MIN_WRITE_SECONDS: Final = 60
 # Device trackers: minimum seconds between two recorded state changes (default,
 # configurable with CONF_TRACKER_MIN_WRITE_SECONDS), and a heartbeat write even
 # when nothing relevant changed (keeps the recorder small). The heartbeat is
@@ -251,6 +256,24 @@ TRAIL_MAX_VESSELS: Final = 2000
 # Websocket command the card uses to read the trails of the visible ships
 WS_TYPE_TRAILS: Final = "ais_tanker/trails"
 WS_TRAILS_MAX_MMSI: Final = 2000
+
+# ---------------------------------------------------------------------------
+# Statistics of the local receiver
+# ---------------------------------------------------------------------------
+WS_TYPE_RANGE: Final = "ais_tanker/range"
+RANGE_SECTORS: Final = 36
+RANGE_DAYS: Final = 7
+# VHF reaches a few hundred km in rare weather, everything above is a wrong position
+RANGE_MAX_KM: Final = 500.0
+# A range counts when a second report of the ship within this time confirms it
+RANGE_CONFIRM_SECONDS: Final = 1800
+RANGE_MAX_SPEED_KNOTS: Final = 60.0
+RANGE_JUMP_MIN_KM: Final = 2.0
+RECEIVER_MAX_VESSELS: Final = 5000
+RECEIVER_HOME_MOVED_KM: Final = 1.0
+RECEIVER_STORAGE_VERSION: Final = 1
+RECEIVER_STORAGE_KEY: Final = "ais_tanker.receiver_stats"
+RECEIVER_SAVE_DELAY_SECONDS: Final = 300
 
 # Persistent cache of static vessel data (survives restarts and reloads)
 STORAGE_VERSION: Final = 1

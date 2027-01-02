@@ -10,7 +10,7 @@
  * (www/leaflet/, unmodified, BSD-2-Clause), no CDN or internet access needed.
  */
 
-const TRC_VERSION = "1.5.0";
+const TRC_VERSION = "1.6.0";
 
 /* Base URL of this module, so the bundled Leaflet is loaded from the same static path */
 const TRC_BASE_URL = (() => {
@@ -40,17 +40,17 @@ const TRC_DEFAULTS = {
   trail_minutes: 60,
 };
 
-/* Other (non tanker) ships heard by the local SDR, colour per category */
+/* Other (non tanker) ships heard by the local SDR, colour per category (matches the ship icons) */
 const TRC_OTHER_CATS = {
-  passenger: { label: "Ferry / Passenger", color: "#f472b6" },
-  high_speed: { label: "High speed craft", color: "#c084fc" },
-  cargo: { label: "Cargo", color: "#fb923c" },
-  fishing: { label: "Fishing", color: "#34d399" },
-  leisure: { label: "Sailing / Pleasure", color: "#f8fafc" },
-  service: { label: "Tug / Pilot / Service", color: "#f97316" },
-  military: { label: "Military", color: "#94a3b8" },
-  other: { label: "Other type", color: "#93c5fd" },
-  unknown: { label: "Unknown type", color: "#cbd5e1" },
+  passenger: { label: "Ferry / Passenger", color: "#38bdf8", icons: ["passenger"] },
+  high_speed: { label: "High speed craft", color: "#a78bfa", icons: ["highspeed"] },
+  cargo: { label: "Cargo", color: "#fb923c", icons: ["cargo"] },
+  fishing: { label: "Fishing", color: "#4ade80", icons: ["fishing"] },
+  leisure: { label: "Sailing / Pleasure", color: "#f8fafc", icons: ["sailing", "yacht"] },
+  service: { label: "Pilot / Tug / Service", color: "#facc15", icons: ["pilot", "tug", "work"] },
+  military: { label: "Military", color: "#94a3b8", icons: ["patrol"] },
+  other: { label: "Other type", color: "#60a5fa", icons: ["work"] },
+  unknown: { label: "Unknown type", color: "#cbd5e1", icons: ["boat"] },
 };
 const TRC_OTHER_NUMERIC = ["lat", "lon", "speed_knots", "course", "heading", "length_m", "distance_km", "bearing_deg", "vessel_type_code"];
 
@@ -58,6 +58,7 @@ const TRC_OTHER_NUMERIC = ["lat", "lon", "speed_knots", "course", "heading", "le
 const TRC_TRAIL_MAX_MINUTES = 180;
 const TRC_TRAIL_REFRESH_MS = 30000;
 const TRC_TRAIL_MAX_SHIPS = 2000;
+const TRC_RANGE_REFRESH_MS = 60000;
 const TRC_SEARCH_LIMIT = 8;
 const TRC_STORE_OTHERS = "tanker-radar-card.show-others";
 
@@ -271,46 +272,51 @@ function trcOther(o) {
   return out;
 }
 
-/* Vessel artwork, 64x64 top view with the bow pointing north; __C__ is the category colour */
-const TRC_OTHER_ICONS = {
-  ferry: "<path d=\"M32 7 C40.5 7 45 12 45 19 L45 51 C45 55.5 42.5 57.5 39 57.5 L25 57.5 C21.5 57.5 19 55.5 19 51 L19 19 C19 12 23.5 7 32 7 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"22.5\" y=\"13.5\" width=\"19\" height=\"39\" rx=\"3.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><rect x=\"26\" y=\"20\" width=\"12\" height=\"27\" rx=\"2\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><path d=\"M25.5 16.5 Q32 14.8 38.5 16.5\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><line x1=\"24.2\" y1=\"22\" x2=\"24.2\" y2=\"46\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-dasharray=\"3 2.5\" stroke-linecap=\"round\"/><line x1=\"39.8\" y1=\"22\" x2=\"39.8\" y2=\"46\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-dasharray=\"3 2.5\" stroke-linecap=\"round\"/>",
-  high_speed: "<path d=\"M22.5 6 L26 17.5 Q32 14.5 38 17.5 L41.5 6 L44 19 L44 58 L39 58 L39 51.5 Q32 50 25 51.5 L25 58 L20 58 L20 19 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"25.5\" y1=\"18\" x2=\"25.5\" y2=\"51\" stroke=\"#111827\" stroke-width=\"1.4\" stroke-linecap=\"round\"/><line x1=\"38.5\" y1=\"18\" x2=\"38.5\" y2=\"51\" stroke=\"#111827\" stroke-width=\"1.4\" stroke-linecap=\"round\"/><path d=\"M32 18.5 C35.5 18.5 37.5 21.5 37.5 25.5 L37.5 36 L26.5 36 L26.5 25.5 C26.5 21.5 28.5 18.5 32 18.5 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-linejoin=\"round\"/><path d=\"M28 23 Q32 20.8 36 23\" fill=\"none\" stroke=\"#111827\" stroke-width=\"1.9\" stroke-linecap=\"round\"/>",
-  cargo: "<path d=\"M32 6 C36.5 11 40 16.5 40 22 L40 49 C40 54 38 57.5 35.5 58 L28.5 58 C26 57.5 24 54 24 49 L24 22 C24 16.5 27.5 11 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"26.2\" y=\"18.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"18.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"26.2\" y=\"27.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"27.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"26.2\" y=\"36.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"32.8\" y=\"36.5\" width=\"5\" height=\"7\" rx=\"0.6\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\"/><rect x=\"25.5\" y=\"45.5\" width=\"13\" height=\"7.5\" rx=\"1.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"27\" y1=\"47.8\" x2=\"37\" y2=\"47.8\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/>",
-  fishing: "<line x1=\"23\" y1=\"33\" x2=\"10\" y2=\"46\" stroke=\"#111827\" stroke-width=\"3.4\" stroke-linecap=\"round\"/><line x1=\"23\" y1=\"33\" x2=\"10\" y2=\"46\" stroke=\"#FFFFFF\" stroke-width=\"1.2\" stroke-linecap=\"round\"/><line x1=\"41\" y1=\"33\" x2=\"54\" y2=\"46\" stroke=\"#111827\" stroke-width=\"3.4\" stroke-linecap=\"round\"/><line x1=\"41\" y1=\"33\" x2=\"54\" y2=\"46\" stroke=\"#FFFFFF\" stroke-width=\"1.2\" stroke-linecap=\"round\"/><path d=\"M32 9 C38 13.5 42.5 19.5 42.5 26.5 L42.5 49 C42.5 53 40 55 37 55 L27 55 C24 55 21.5 53 21.5 49 L21.5 26.5 C21.5 19.5 26 13.5 32 9 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"25.5\" y=\"18.5\" width=\"13\" height=\"12.5\" rx=\"2.2\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"27.5\" y1=\"21\" x2=\"36.5\" y2=\"21\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/><path d=\"M24.5 51 L26.5 42 L37.5 42 L39.5 51\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/>",
-  sailing: "<path d=\"M32 6 C36.5 13 39.5 22 39.5 33 C39.5 43.5 37.5 52.5 35 58 L29 58 C26.5 52.5 24.5 43.5 24.5 33 C24.5 22 27.5 13 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><path d=\"M32 10 L23.5 23 L32 25 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.7\" stroke-linejoin=\"round\"/><path d=\"M32 25.5 L47.5 43.5 L32 49.5 Z\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.9\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"25.5\" x2=\"32\" y2=\"50.5\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"25.5\" r=\"2.2\" fill=\"#111827\"/>",
-  motor_yacht: "<path d=\"M32 6 C37 12.5 41 20.5 41 29.5 L41 51 C41 55.5 37.5 58 32 58 C26.5 58 23 55.5 23 51 L23 29.5 C23 20.5 27 12.5 32 6 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"11\" x2=\"32\" y2=\"19\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><rect x=\"25.5\" y=\"20\" width=\"13\" height=\"27\" rx=\"6.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><path d=\"M27.2 25 Q32 21.8 36.8 25\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><rect x=\"28.2\" y=\"29\" width=\"7.6\" height=\"14.5\" rx=\"3.8\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>",
-  service: "<path d=\"M32 9 C41.5 9 47.5 14.5 47.5 24 L47.5 44 C47.5 51.5 42 55.5 32 55.5 C22 55.5 16.5 51.5 16.5 44 L16.5 24 C16.5 14.5 22.5 9 32 9 Z\" fill=\"none\" stroke=\"#111827\" stroke-width=\"3.6\" stroke-dasharray=\"6.5 3.5\" stroke-linecap=\"round\"/><path d=\"M32 10.5 C40.5 10.5 46 15.5 46 24 L46 44 C46 50.5 41 54 32 54 C23 54 18 50.5 18 44 L18 24 C18 15.5 23.5 10.5 32 10.5 Z\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><rect x=\"24.5\" y=\"18\" width=\"15\" height=\"15\" rx=\"3\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><path d=\"M26.5 21 Q32 19 37.5 21\" fill=\"none\" stroke=\"#111827\" stroke-width=\"2\" stroke-linecap=\"round\"/><circle cx=\"32\" cy=\"43\" r=\"3\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\"/>",
-  military: "<polygon points=\"32,6 40,21 40,51 38,58 26,58 24,51 24,21\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/><line x1=\"32\" y1=\"11.5\" x2=\"32\" y2=\"18\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linecap=\"round\"/><polygon points=\"29,18 35,18 36,22.5 28,22.5\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.6\" stroke-linejoin=\"round\"/><polygon points=\"27,25.5 37,25.5 38,44 26,44\" fill=\"#CBD5E1\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linejoin=\"round\"/><line x1=\"28\" y1=\"28.5\" x2=\"36\" y2=\"28.5\" stroke=\"#111827\" stroke-width=\"1.8\" stroke-linecap=\"round\"/><rect x=\"27.5\" y=\"47\" width=\"9\" height=\"7.5\" fill=\"none\" stroke=\"#111827\" stroke-width=\"1.5\" stroke-linejoin=\"round\"/>",
-  unknown: "<polygon points=\"32,6 46,48 32,40 18,48\" fill=\"__C__\" stroke=\"#111827\" stroke-width=\"2.2\" stroke-linejoin=\"round\"/>",
-};
+/* Ship icons, top view with the bow pointing north, 160x160 with transparency */
+const TRC_ICON_NAMES = ["tanker", "cargo", "passenger", "highspeed", "sailing", "yacht", "fishing", "tug", "pilot", "patrol", "work", "boat"];
+const TRC_ICONS = Object.fromEntries(
+  TRC_ICON_NAMES.map((name) => [name, `${TRC_BASE_URL}icons/ic-${name}.webp?v=${TRC_VERSION}`])
+);
+/* Keeps the decoded images in memory, so a marker that is drawn again does not flicker */
+const trcIconCache = [];
+function trcPreloadIcons() {
+  if (trcIconCache.length) return;
+  TRC_ICON_NAMES.forEach((name) => {
+    const img = new Image();
+    img.src = TRC_ICONS[name];
+    trcIconCache.push(img);
+  });
+}
 
-function trcOtherIconKey(o) {
+function trcOtherIconName(o) {
+  const type = trcNum(o.vessel_type_code);
   switch (o.category) {
     case "passenger":
-      return "ferry";
+      return "passenger";
     case "high_speed":
-      return "high_speed";
+      return "highspeed";
     case "cargo":
       return "cargo";
     case "fishing":
       return "fishing";
     case "leisure":
-      return trcNum(o.vessel_type_code) === 36 ? "sailing" : "motor_yacht";
+      return type === 36 ? "sailing" : "yacht";
     case "service":
-      return "service";
+      if (type === 50 || type === 51) return "pilot";
+      return type === 31 || type === 32 || type === 52 ? "tug" : "work";
     case "military":
-      return "military";
+      return "patrol";
+    case "other":
+      return "work";
     default:
-      return "unknown";
+      return "boat";
   }
 }
 
 function trcOtherSvg(o, size) {
-  const cat = TRC_OTHER_CATS[o.category] || TRC_OTHER_CATS.unknown;
   const moving = (trcNum(o.speed_knots) || 0) > 0.5;
   const rot = moving || trcNum(o.heading) !== null ? trcRotation(o) : 0;
-  const art = TRC_OTHER_ICONS[trcOtherIconKey(o)].split("__C__").join(cat.color);
-  return `<svg viewBox="0 0 64 64" width="${size}" height="${size}" style="transform:rotate(${rot}deg)">${art}</svg>`;
+  return `<img src="${TRC_ICONS[trcOtherIconName(o)]}" width="${size}" height="${size}" alt="" draggable="false" style="transform:rotate(${rot}deg)">`;
 }
 
 function trcFlag(mmsi) {
@@ -363,7 +369,8 @@ function trcShipSvg(v, size, selected) {
   const cog = trcNum(v.course);
   const vecRot = moving && cog !== null ? cog - rot : 0;
   const vecLen = moving ? Math.min(24, 4 + speed * 1.4) : 0;
-  const gid = `trc-hull-${v.mmsi}`;
+  // At least 2 px wide on the screen, so the load state is readable on small markers
+  const ring = Math.max(3.4, 200 / size);
   const wake = moving
     ? `<g class="wake">
          <path d="M-3.4,21 Q-8.5,33 -15,46" />
@@ -373,44 +380,20 @@ function trcShipSvg(v, size, selected) {
     : "";
   const vector = moving
     ? `<g transform="rotate(${vecRot.toFixed(1)})">
-         <line class="vector" x1="0" y1="-25" x2="0" y2="${(-25 - vecLen).toFixed(1)}" stroke="${style.main}" />
-         <circle cx="0" cy="${(-25 - vecLen).toFixed(1)}" r="1.3" fill="${style.main}" />
+         <line class="vector" x1="0" y1="-31" x2="0" y2="${(-31 - vecLen).toFixed(1)}" stroke="${style.main}" />
+         <circle cx="0" cy="${(-31 - vecLen).toFixed(1)}" r="1.3" fill="${style.main}" />
        </g>`
     : "";
   return `
     <svg class="ship-svg" viewBox="-50 -50 100 100" width="${size}" height="${size}">
-      <defs>
-        <linearGradient id="${gid}" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="${style.alt}" />
-          <stop offset="0.5" stop-color="${style.main}" />
-          <stop offset="1" stop-color="${style.alt}" />
-        </linearGradient>
-      </defs>
       <g transform="rotate(${rot.toFixed(1)})">
         ${wake}
         ${vector}
-        <path d="M0,-24 C4.2,-20 5.6,-14 5.6,-8 L5.6,18 Q5.6,22.6 2.8,23.4 L-2.8,23.4 Q-5.6,22.6 -5.6,18 L-5.6,-8 C-5.6,-14 -4.2,-20 0,-24 Z"
-              fill="url(#${gid})" stroke="#07111c" stroke-width="0.9" />
-        <path d="M0,-19.5 C2.9,-16.4 3.8,-11.6 3.8,-7.4 L3.8,11 L-3.8,11 L-3.8,-7.4 C-3.8,-11.6 -2.9,-16.4 0,-19.5 Z"
-              fill="rgba(0,0,0,0.22)" />
-        <line x1="0" y1="-16.5" x2="0" y2="10.5" stroke="#f1ead2" stroke-width="0.75" />
-        <line x1="-1.7" y1="-14" x2="-1.7" y2="10.5" stroke="#f1ead2" stroke-width="0.35" opacity="0.7" />
-        <line x1="1.7" y1="-14" x2="1.7" y2="10.5" stroke="#f1ead2" stroke-width="0.35" opacity="0.7" />
-        <rect x="-4.8" y="-1.3" width="9.6" height="2.6" rx="0.5" fill="#2b3138" stroke="#f1ead2" stroke-width="0.3" />
-        <circle cx="-2.4" cy="-11" r="0.75" fill="#20262c" />
-        <circle cx="2.4" cy="-11" r="0.75" fill="#20262c" />
-        <circle cx="-2.4" cy="-5.5" r="0.75" fill="#20262c" />
-        <circle cx="2.4" cy="-5.5" r="0.75" fill="#20262c" />
-        <circle cx="-2.4" cy="4" r="0.75" fill="#20262c" />
-        <circle cx="2.4" cy="4" r="0.75" fill="#20262c" />
-        <circle cx="-2.4" cy="8.5" r="0.75" fill="#20262c" />
-        <circle cx="2.4" cy="8.5" r="0.75" fill="#20262c" />
-        <circle cx="0" cy="-18" r="0.7" fill="#f8fafc" />
-        <rect x="-4.9" y="12" width="9.8" height="6.4" rx="1.1" fill="#f3f5f8" stroke="#8b96a3" stroke-width="0.4" />
-        <line x1="-4.2" y1="13.1" x2="4.2" y2="13.1" stroke="#1e293b" stroke-width="0.7" />
-        <rect x="-1.7" y="18.7" width="3.4" height="2.8" rx="0.5" fill="${style.main}" stroke="#07111c" stroke-width="0.3" />
+        <circle class="load-ring-bg" cx="0" cy="0" r="28" fill="${style.main}" fill-opacity="0.16" stroke="#07111c" stroke-opacity="0.8" stroke-width="${(ring * 1.7).toFixed(2)}" />
+        <circle class="load-ring" cx="0" cy="0" r="28" fill="none" stroke="${style.main}" stroke-width="${ring.toFixed(2)}" />
+        <image href="${TRC_ICONS.tanker}" x="-25.5" y="-25.5" width="51" height="51" />
       </g>
-      ${selected ? '<circle class="sel-ring" cx="0" cy="0" r="30" />' : ""}
+      ${selected ? '<circle class="sel-ring" cx="0" cy="0" r="35" />' : ""}
     </svg>`;
 }
 
@@ -461,6 +444,52 @@ function trcCompassSvg() {
         <polygon points="0,-40 2.2,-4 0,0 -2.2,-4" fill="#ffd700" />
       </g>
       <circle r="4" fill="#0b1726" stroke="#e2e8f0" stroke-width="1" />
+    </svg>`;
+}
+
+/* Range of the own receiver per direction: wedges = last days, line = today */
+function trcRangeSvg(data) {
+  const sectors = data.sectors;
+  const today = data.today;
+  const step = 360 / sectors.length;
+  const max = Math.max(0, ...sectors.map((km) => km || 0));
+  const grid = [2, 5, 10, 20, 25, 50, 100, 150, 200].find((g) => max <= g * 4) || 250;
+  const rings = Math.max(2, Math.ceil(max / grid));
+  const scale = 100 / (rings * grid);
+  const xy = (deg, radius) => {
+    const rad = ((deg - 90) * Math.PI) / 180;
+    return `${(Math.cos(rad) * radius).toFixed(2)},${(Math.sin(rad) * radius).toFixed(2)}`;
+  };
+  const wedge = (idx, radius) =>
+    `M0,0 L${xy(idx * step, radius)} A${radius.toFixed(2)},${radius.toFixed(2)} 0 0 1 ${xy((idx + 1) * step, radius)} Z`;
+  let svg = "";
+  for (let n = 1; n <= rings; n += 1) {
+    svg += `<circle class="rg-ring" r="${((100 * n) / rings).toFixed(1)}" />`;
+  }
+  for (let deg = 0; deg < 360; deg += 30) {
+    svg += `<line class="rg-axis" x1="0" y1="0" x2="${xy(deg, 100).replace(",", '" y2="')}" />`;
+  }
+  sectors.forEach((km, idx) => {
+    if (km) svg += `<path class="rg-wedge" d="${wedge(idx, km * scale)}" />`;
+  });
+  today.forEach((km, idx) => {
+    if (!km) return;
+    const radius = km * scale;
+    svg += `<path class="rg-today" d="M${xy(idx * step, radius)} A${radius.toFixed(2)},${radius.toFixed(2)} 0 0 1 ${xy((idx + 1) * step, radius)}" />`;
+  });
+  for (let n = 1; n <= rings; n += 1) {
+    svg += `<text class="rg-km" x="3" y="${(-(100 * n) / rings + 9).toFixed(1)}">${n * grid}${n === rings ? " km" : ""}</text>`;
+  }
+  // Full height hit areas, so blind sectors can be tapped too
+  sectors.forEach((_, idx) => {
+    svg += `<path class="rg-hit" data-sector="${idx}" d="${wedge(idx, 100)}" />`;
+  });
+  return `
+    <svg class="range-plot" viewBox="-118 -118 236 236" role="img" aria-label="Receiver range per direction">
+      ${svg}
+      <text class="rg-dir n" x="0" y="-105">N</text><text class="rg-dir" x="110" y="4">E</text>
+      <text class="rg-dir" x="0" y="113">S</text><text class="rg-dir" x="-110" y="4">W</text>
+      <circle r="2.6" fill="#ffd700" />
     </svg>`;
 }
 
@@ -582,7 +611,7 @@ const TRC_STYLE = `
   .pill.others b { color: #f472b6; }
   .pill.watch b { color: #ffd700; }
   .star { color: #ffd700; }
-  .search { position: relative; margin-left: auto; flex: 0 1 220px; min-width: 150px; }
+  .search { position: relative; margin-left: auto; flex: 1 1 130px; min-width: 130px; max-width: 220px; }
   .search input {
     width: 100%; box-sizing: border-box; font: inherit; font-size: max(0.88em, 11px); padding: 4px 9px; border-radius: 7px; outline: none;
     color: #e2e8f0; background: rgba(15, 30, 50, 0.7); border: 1px solid rgba(34, 211, 238, 0.22);
@@ -604,7 +633,7 @@ const TRC_STYLE = `
   }
   .ship .watch-star { right: 22%; top: 16%; }
   .other-ship { position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.95)) drop-shadow(0 0 5px var(--oc, #fff)); }
-  .other-ship svg { transition: transform 0.6s ease; }
+  .other-ship img { display: block; transition: transform 0.6s ease; user-select: none; -webkit-user-drag: none; }
   .trc-popup .leaflet-popup-content-wrapper { background: rgba(10, 22, 38, 0.95); color: #e2e8f0; border: 1px solid rgba(34, 211, 238, 0.35); border-radius: 10px; }
   .trc-popup .leaflet-popup-tip { background: rgba(10, 22, 38, 0.95); }
   .trc-popup .leaflet-popup-content { margin: 10px 12px; font: 12px/1.4 system-ui, sans-serif; }
@@ -750,6 +779,29 @@ const TRC_STYLE = `
     flex: 0 0 auto; cursor: pointer; width: 22px; height: 22px; border-radius: 6px; font: inherit; font-size: 12px;
     background: rgba(255, 255, 255, 0.06); color: #cbd5e1; border: 1px solid rgba(148, 163, 184, 0.3);
   }
+  .panel { z-index: 812; }
+  .range-plot { width: 100%; max-width: 320px; display: block; margin: 8px auto 2px; touch-action: manipulation; }
+  .range-plot .rg-ring { fill: none; stroke: rgba(125, 211, 252, 0.28); stroke-width: 0.7; }
+  .range-plot .rg-axis { stroke: rgba(125, 211, 252, 0.14); stroke-width: 0.6; }
+  .range-plot .rg-wedge { fill: rgba(34, 211, 238, 0.42); stroke: #22d3ee; stroke-width: 0.5; stroke-linejoin: round; }
+  .range-plot .rg-today { fill: none; stroke: #ffd700; stroke-width: 2; }
+  .range-plot .rg-hit { fill: transparent; cursor: pointer; }
+  .range-plot .rg-hit:hover, .range-plot .rg-hit.cur { fill: rgba(255, 255, 255, 0.14); }
+  .range-plot .rg-km { fill: #cbd5e1; font-size: 7.5px; font-weight: 700; paint-order: stroke; stroke: #06101c; stroke-width: 2px; }
+  .range-plot .rg-dir { fill: #cbd5e1; font-size: 11px; font-weight: 800; text-anchor: middle; }
+  .range-plot .rg-dir.n { fill: #ffd700; }
+  .rg-read { text-align: center; font-weight: 700; color: #f1f5f9; min-height: 1.4em; font-variant-numeric: tabular-nums; }
+  .rg-keys { display: flex; justify-content: center; gap: 14px; margin: 4px 0 2px; color: #cbd5e1; font-size: 11px; }
+  .rg-keys span { display: inline-flex; align-items: center; gap: 5px; }
+  .rg-keys i { width: 14px; height: 8px; border-radius: 2px; background: rgba(34, 211, 238, 0.6); }
+  .rg-keys i.today { height: 3px; background: #ffd700; }
+  .cell .s { font-size: 11px; color: #94a3b8; margin-top: 1px; overflow-wrap: anywhere; }
+  .panel p { margin: 8px 0 0; color: #94a3b8; line-height: 1.4; }
+  .lg-row { display: flex; align-items: center; gap: 9px; padding: 3px 0; color: #e2e8f0; }
+  .lg-row .lg-ic { display: inline-flex; flex: 0 0 auto; width: 96px; justify-content: flex-end; }
+  .lg-row .lg-ic img { width: 34px; height: 34px; margin-left: -4px; }
+  .lg-row .lg-ic .ship-svg { position: static; margin: -3px 0; }
+  .lg-row .lg-c { width: 9px; height: 9px; border-radius: 50%; flex: 0 0 auto; }
   .hidden { display: none !important; }
   @keyframes livePulse { 0%, 100% { opacity: 1; transform: scale(1); } 50% { opacity: 0.35; transform: scale(0.75); } }
   @keyframes wakePulse { 0%, 100% { opacity: 0.35; transform: scaleY(0.9); } 50% { opacity: 0.95; transform: scaleY(1.08); } }
@@ -762,7 +814,8 @@ const TRC_STYLE = `
     .layers { top: auto; bottom: calc(var(--trc-list-h, 0px) + 46px); }
     .leaflet-control-attribution { max-height: 26px; overflow-y: auto; }
     .inspector { width: auto; left: 10px; }
-    .search { flex: 1 1 100%; }
+    .search { flex: 1 1 100%; max-width: none; }
+    .wrap:has(.inspector.open) .leaflet-control-zoom { display: none; }
     .results { width: 100%; }
   }
 `;
@@ -815,6 +868,10 @@ class TankerRadarCard extends HTMLElement {
     this._renderQueued = false;
     this._tick = null;
     this._resizeObserver = null;
+    this._panel = null;
+    this._range = null;
+    this._rangeFetched = 0;
+    this._rangeSector = null;
   }
 
   static getConfigElement() {
@@ -940,6 +997,7 @@ class TankerRadarCard extends HTMLElement {
             <button class="chip" data-layer="dark">Dark Tactical Radar</button>
           </div>
           <div class="inspector glass swiper" data-k="inspector"></div>
+          <div class="inspector panel glass swiper" data-k="panel"></div>
           <div class="list glass swiper" data-k="list">
             <div class="list-head" data-k="list-head">
               <span class="lt" data-k="list-title">Nearest Tankers</span>
@@ -966,7 +1024,9 @@ class TankerRadarCard extends HTMLElement {
       <button class="chip" data-filter="laden">Laden Only</button>
       <button class="chip" data-filter="local">Local RF Only</button>
       <button class="chip gold" data-toggle="rings">Show Radar Rings</button>
-      <button class="chip others" data-toggle="others" title="Ferries, cargo ships, fishing boats and yachts heard by your own SDR">Other Vessels</button>`;
+      <button class="chip others" data-toggle="others" title="Ferries, cargo ships, fishing boats and yachts heard by your own SDR">Other Vessels</button>
+      <button class="chip" data-panel="range" title="Range of your own receiver per direction">Range</button>
+      <button class="chip" data-panel="legend" title="Colours and ship icons">Legend</button>`;
 
     this._el["notice-close"].addEventListener("click", () => {
       this._noticeHidden = this._noticeCode;
@@ -979,7 +1039,10 @@ class TankerRadarCard extends HTMLElement {
     this._el.filters.addEventListener("click", (ev) => {
       const btn = ev.target.closest("button");
       if (!btn) return;
-      if (btn.dataset.filter) {
+      if (btn.dataset.panel) {
+        if (this._panel === btn.dataset.panel) this._closePanel();
+        else this._openPanel(btn.dataset.panel);
+      } else if (btn.dataset.filter) {
         this._filter = btn.dataset.filter;
         this._queueRender();
       } else if (btn.dataset.toggle === "rings") {
@@ -1017,6 +1080,19 @@ class TankerRadarCard extends HTMLElement {
       if (ev.target.closest("[data-k='close']")) this._closeInspector();
     });
 
+    this._el.panel.addEventListener("click", (ev) => {
+      if (ev.target.closest("[data-k='panel-close']")) {
+        this._closePanel();
+        return;
+      }
+      const hit = ev.target.closest("[data-sector]");
+      if (hit) this._readSector(Number(hit.dataset.sector));
+    });
+    this._el.panel.addEventListener("pointerover", (ev) => {
+      const hit = ev.pointerType === "mouse" && ev.target.closest("[data-sector]");
+      if (hit) this._readSector(Number(hit.dataset.sector));
+    });
+
     this._resizeObserver = new ResizeObserver(() => {
       this._measure();
       if (this._map) this._map.invalidateSize({ pan: false });
@@ -1025,6 +1101,7 @@ class TankerRadarCard extends HTMLElement {
     this._resizeObserver.observe(this._el.hud);
     this._resizeObserver.observe(this._el.list);
 
+    trcPreloadIcons();
     this._applyConfig();
     this._initMap();
   }
@@ -1038,6 +1115,11 @@ class TankerRadarCard extends HTMLElement {
     this._el.list.classList.toggle("hidden", this._config.show_vessel_list === false);
     const ringsBtn = this._el.filters.querySelector("[data-toggle='rings']");
     if (ringsBtn) ringsBtn.classList.toggle("hidden", this._privacy);
+    // The range around the receiver gives the home location away
+    if (this._privacy) {
+      this._range = null;
+      if (this._panel === "range") this._closePanel();
+    }
     if (this._map && this._L) {
       if (this._privacy && this._homeMarker) {
         this._map.removeLayer(this._homeMarker);
@@ -1246,6 +1328,10 @@ class TankerRadarCard extends HTMLElement {
       others.classList.toggle("active", this._showOthers === true);
       others.textContent = `Other Vessels (${this._otherCount})`;
     }
+    this._el.filters.querySelectorAll("[data-panel]").forEach((b) => {
+      b.classList.toggle("active", b.dataset.panel === this._panel);
+      if (b.dataset.panel === "range") b.classList.toggle("hidden", !this._rangeAvailable());
+    });
     this._el.layers.querySelectorAll("[data-layer]").forEach((b) => {
       b.classList.toggle("active", b.dataset.layer === this._layerKey);
     });
@@ -1521,7 +1607,7 @@ class TankerRadarCard extends HTMLElement {
     if (!this._map || !this._L || !this._otherLayer) return;
     const L = this._L;
     const z = this._map.getZoom();
-    const size = z >= 12 ? 36 : z >= 10 ? 32 : z >= 8 ? 28 : 24;
+    const size = z >= 12 ? 46 : z >= 10 ? 40 : z >= 8 ? 35 : 30;
     const keep = new Set();
     this._shownOthers().forEach((o) => {
       keep.add(o.mmsi);
@@ -1529,7 +1615,7 @@ class TankerRadarCard extends HTMLElement {
       const tip = `${trcEsc(o.name)} ${TRC_DOT} ${trcEsc(o.category_label || cat.label)}${
         trcNum(o.speed_knots) !== null ? ` ${TRC_DOT} ${trcFmt(o.speed_knots, 1, "kn")}` : ""
       }`;
-      const key = [Math.round(trcRotation(o)), Math.round((trcNum(o.speed_knots) || 0) * 2), o.category, this._watchSet.has(o.mmsi) ? 1 : 0, size].join("|");
+      const key = [Math.round(trcRotation(o)), Math.round((trcNum(o.speed_knots) || 0) * 2), trcOtherIconName(o), this._watchSet.has(o.mmsi) ? 1 : 0, size].join("|");
       let entry = this._otherMarkers.get(o.mmsi);
       if (!entry) {
         const marker = L.marker([o.lat, o.lon], {
@@ -1683,6 +1769,137 @@ class TankerRadarCard extends HTMLElement {
         this._trailLines.delete(mmsi);
       }
     }
+  }
+
+  /* ------------------------------------------------- range and legend panel */
+
+  _rangeAvailable() {
+    const attrs = this._stateObj && this._stateObj.attributes;
+    return !this._privacy && Boolean(attrs && attrs.mqtt_enabled);
+  }
+
+  _openPanel(name) {
+    if (name === "range" && !this._rangeAvailable()) return;
+    if (this._selected !== null) this._closeInspector();
+    this._panel = name;
+    this._rangeSector = null;
+    this._renderPanel();
+    this._el.panel.scrollTop = 0;
+    this._el.panel.classList.add("open");
+    this._updateButtons();
+    if (name === "range") this._fetchRange();
+  }
+
+  _closePanel() {
+    this._panel = null;
+    this._el.panel.classList.remove("open");
+    this._updateButtons();
+  }
+
+  async _fetchRange() {
+    if (!this._hass || typeof this._hass.callWS !== "function" || !this._rangeAvailable()) return;
+    this._rangeFetched = Date.now();
+    let range = null;
+    try {
+      const raw = await this._hass.callWS({ type: "ais_tanker/range" });
+      const list = (values) =>
+        (Array.isArray(values) ? values : []).slice(0, 72).map((km) => {
+          const n = trcNum(km);
+          return n !== null && n > 0 ? n : null;
+        });
+      const contact = (c) =>
+        c && typeof c === "object" && trcNum(c.distance_km) !== null
+          ? { km: trcNum(c.distance_km), name: String(c.name || ""), time: Date.parse(c.time) }
+          : null;
+      const sectors = list(raw && raw.sectors);
+      if (sectors.length) {
+        range = {
+          days: trcNum(raw.days) || 7,
+          sectors,
+          today: list(raw.sectors_today).slice(0, sectors.length),
+          messages: trcNum(raw.messages_today) || 0,
+          vessels: trcNum(raw.vessels_today) || 0,
+          farthest: contact(raw.farthest_today),
+          record: contact(raw.record),
+        };
+      }
+    } catch (err) {
+      range = null;
+    }
+    // The privacy mode may have been switched on while waiting
+    if (this._privacy) return;
+    this._range = range || { failed: true };
+    if (this._panel === "range") this._renderPanel();
+  }
+
+  _readSector(idx) {
+    const range = this._range;
+    const box = this._el.panel.querySelector("[data-f='read']");
+    if (!range || !range.sectors || !box || !(idx >= 0 && idx < range.sectors.length)) return;
+    this._rangeSector = idx;
+    this._el.panel.querySelectorAll(".rg-hit").forEach((hit) => {
+      hit.classList.toggle("cur", Number(hit.dataset.sector) === idx);
+    });
+    const step = 360 / range.sectors.length;
+    const km = range.sectors[idx];
+    const today = range.today[idx];
+    const where = `${trcCompassPoint((idx + 0.5) * step)} ${Math.round(idx * step)}\u2013${Math.round((idx + 1) * step)}${TRC_DEG}`;
+    box.textContent = km
+      ? `${where}: ${km.toFixed(1)} km${today ? ` ${TRC_DOT} today ${today.toFixed(1)} km` : ""}`
+      : `${where}: nothing heard`;
+  }
+
+  _renderPanel() {
+    const box = this._el.panel;
+    const head = (title, sub) => `
+      <div class="ins-head">
+        <div><div class="ins-name">${title}</div><div class="ins-sub">${sub}</div></div>
+        <button class="ins-close" data-k="panel-close" title="Close">&#10005;</button>
+      </div>`;
+    if (this._panel === "legend") {
+      const load = [
+        ["Laden", "Laden"],
+        ["Ballast", "Ballast"],
+        ["other", "Partial / unknown"],
+      ]
+        .map(([key, label]) => {
+          const c = TRC_LOAD_COLORS[key].main;
+          return `<div class="lg-row"><span class="lg-ic">${trcShipSvg({ load_status: key }, 44, false)}</span><span class="lg-c" style="background:${c}"></span>${label}</div>`;
+        })
+        .join("");
+      const others = Object.values(TRC_OTHER_CATS)
+        .map(
+          (cat) =>
+            `<div class="lg-row"><span class="lg-ic">${cat.icons.map((name) => `<img src="${TRC_ICONS[name]}" alt="">`).join("")}</span><span class="lg-c" style="background:${cat.color}"></span>${cat.label}</div>`
+        )
+        .join("");
+      box.innerHTML = `${head("Legend", "Trails use the same colours")}
+        <div class="section-t">Tankers: ring = load state</div>${load}
+        <div class="section-t">Other vessels</div>${others}`;
+      return;
+    }
+    const range = this._range;
+    if (!range || range.failed) {
+      box.innerHTML = `${head("Receiver range", "Your own receiver")}<p>${range ? "The range could not be read." : "Loading\u2026"}</p>`;
+      return;
+    }
+    const blind = range.sectors.filter((km) => !km).length;
+    const day = (t) => (Number.isFinite(t) ? new Date(t).toLocaleDateString() : "");
+    const cell = (label, value, sub) =>
+      `<div class="cell"><div class="k">${label}</div><div class="v">${value}</div>${sub ? `<div class="s">${trcEsc(sub)}</div>` : ""}</div>`;
+    box.innerHTML = `${head("Receiver range", `Farthest ship per direction, last ${range.days} days`)}
+      ${trcRangeSvg(range)}
+      <div class="rg-read" data-f="read">${blind === range.sectors.length ? "No ranges yet" : "Select a direction"}</div>
+      <div class="rg-keys"><span><i></i>${range.days} days</span><span><i class="today"></i>Today</span></div>
+      <div class="section-t">Today</div>
+      <div class="grid">
+        ${cell("Messages", range.messages.toLocaleString())}
+        ${cell("Vessels", range.vessels.toLocaleString())}
+        ${cell("Farthest", range.farthest ? `${range.farthest.km.toFixed(1)} km` : "--", range.farthest ? range.farthest.name : "")}
+        ${cell("Record", range.record ? `${range.record.km.toFixed(1)} km` : "--", range.record ? `${range.record.name} ${TRC_DOT} ${day(range.record.time)}` : "")}
+      </div>
+      <p>${blind} of ${range.sectors.length} directions without reception. Land, hills and the antenna position cause these gaps, or there are no ships.</p>`;
+    if (this._rangeSector !== null) this._readSector(this._rangeSector);
   }
 
   /* -------------------------------------------------------------- search */
@@ -1879,6 +2096,7 @@ class TankerRadarCard extends HTMLElement {
     const v = this._byMmsi.get(mmsi);
     if (!v) return;
     const changed = this._selected !== mmsi;
+    if (this._panel) this._closePanel();
     this._selected = mmsi;
     this._selectedSnapshot = v;
     if (fly && this._map && trcNum(v.lat) !== null) {
@@ -2032,6 +2250,7 @@ class TankerRadarCard extends HTMLElement {
     if (!this._built) return;
     this._updateLive();
     if (!document.hidden && Date.now() - this._trailFetched >= TRC_TRAIL_REFRESH_MS) this._fetchTrails();
+    if (this._panel === "range" && !document.hidden && Date.now() - this._rangeFetched >= TRC_RANGE_REFRESH_MS) this._fetchRange();
     if (this._selected !== null) {
       const seen = this._el.inspector.querySelector("[data-f='seen']");
       if (seen && seen.dataset.iso) seen.textContent = trcRelTime(seen.dataset.iso);
@@ -2078,7 +2297,7 @@ const TRC_EDITOR_LABELS = {
   show_range_rings: "Show radar range rings",
   show_vessel_list: "Show vessel list",
   auto_fit: "Auto fit to tankers when none are near home",
-  privacy_mode: "Privacy mode (hide home marker, rings, distance and bearing)",
+  privacy_mode: "Privacy mode (hide home marker, rings, receiver range, distance and bearing)",
   show_other_vessels: "Show other vessels (ferries, cargo, boats from your own SDR) by default",
   trail_minutes: "Trail length in minutes (0 = off)",
 };

@@ -9,6 +9,7 @@ from homeassistant.components.http import StaticPathConfig
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, issue_registry as ir
+from homeassistant.helpers.storage import Store
 from homeassistant.helpers.typing import ConfigType
 
 from .const import (
@@ -20,6 +21,8 @@ from .const import (
     ISSUE_AISSTREAM_SHUTDOWN,
     ISSUE_STREAM_FAILED,
     LOGGER,
+    RECEIVER_STORAGE_KEY,
+    RECEIVER_STORAGE_VERSION,
     STREAM_SOURCES,
 )
 from .coordinator import AisTankerConfigEntry, AisTankerCoordinator
@@ -80,15 +83,17 @@ async def async_unload_entry(hass: HomeAssistant, entry: AisTankerConfigEntry) -
         coordinator = entry.runtime_data
         coordinator.async_stop()
         await coordinator.async_flush_static()
+        await coordinator.async_flush_receiver()
     return unload_ok
 
 
 async def async_remove_entry(hass: HomeAssistant, entry: AisTankerConfigEntry) -> None:
-    """Remove the repair issues when the integration is deleted."""
+    """Remove the repair issues and the receiver statistics with the integration."""
     issues = [ISSUE_AISSTREAM_SHUTDOWN, ISSUE_AISSTREAM_ENDED]
     issues.extend(ISSUE_STREAM_FAILED.format(source=source) for source in STREAM_SOURCES)
     for issue_id in issues:
         ir.async_delete_issue(hass, DOMAIN, issue_id)
+    await Store(hass, RECEIVER_STORAGE_VERSION, RECEIVER_STORAGE_KEY).async_remove()
 
 
 async def _async_update_listener(hass: HomeAssistant, entry: AisTankerConfigEntry) -> None:

@@ -139,6 +139,18 @@
           "ended": "Ended",
           "error": "Error"
         }
+      },
+      "receiver_messages_today": {
+        "name": "Receiver messages today"
+      },
+      "receiver_vessels_today": {
+        "name": "Receiver vessels today"
+      },
+      "receiver_farthest_today": {
+        "name": "Receiver farthest vessel today"
+      },
+      "receiver_record_range": {
+        "name": "Receiver record range"
       }
     },
     "event": {
