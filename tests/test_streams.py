@@ -631,7 +631,8 @@ async def test_aisstream_ended_never_connects(hass: HomeAssistant) -> None:
 
 async def test_aisstream_ends_while_running(hass: HomeAssistant) -> None:
     """check_end() stops a running source when the end date passes."""
-    source, _ = make_waters(hass, end_timestamp=AISSTREAM_END_TIMESTAMP)
+    with patch("custom_components.ais_tanker.streams.time.time", return_value=AISSTREAM_END_TIMESTAMP - 60):
+        source, _ = make_waters(hass, end_timestamp=AISSTREAM_END_TIMESTAMP)
     assert source.state == STREAM_STATE_CONNECTING
     states: list[str] = []
     source._on_state = states.append

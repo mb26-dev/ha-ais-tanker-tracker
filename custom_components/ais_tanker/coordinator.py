@@ -118,6 +118,9 @@ from .const import (
     OTHER_TYPE_CATEGORIES,
     PELYR_AREA_HEADROOM,
     PUSH_DEBOUNCE_SECONDS,
+    RECEIVER_SAVE_DELAY_SECONDS,
+    RECEIVER_STORAGE_KEY,
+    RECEIVER_STORAGE_VERSION,
     REJECTED_TTL_SECONDS,
     SHIP_MMSI_MAX,
     SHIP_MMSI_MIN,
@@ -151,6 +154,7 @@ from .const import (
     ZONE_REASON_LOST,
     ZONE_REASON_MOVED,
 )
+from .receiver import ReceiverStats
 from .streams import (
     FAILURE_AUTH,
     FAILURE_GAVE_UP,
@@ -938,6 +942,13 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         self._store: Store[dict[str, Any]] = Store(hass, STORAGE_VERSION, STORAGE_KEY)
         self._save_pending: bool = False
 
+        # Statistics of the local receiver (kept over restarts)
+        self._receiver = ReceiverStats()
+        self._receiver_store: Store[dict[str, Any]] = Store(
+            hass, RECEIVER_STORAGE_VERSION, RECEIVER_STORAGE_KEY
+        )
+        self._receiver_save_pending: bool = False
+
         # AISHub state
         self._aishub_status: str = (
             AISHUB_STATUS_PENDING if self._aishub_key else AISHUB_STATUS_DISABLED
@@ -1053,6 +1064,16 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         return self._trails
 
     @property
+    def receiver(self) -> ReceiverStats:
+        """Statistics of the local receiver."""
+        return self._receiver
+
+    @property
+    def receiver_enabled(self) -> bool:
+        """True if the local receiver (MQTT) is used."""
+        return self._mqtt_enabled
+
+    @property
     def zone_warmup_active(self) -> bool:
         """True while new tankers inside a zone do not fire 'entered' yet."""
         return time.monotonic() < self._zone_warmup_until
@@ -1063,6 +1084,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
     async def async_start(self) -> None:
         """Subscribe to MQTT and start the stream sources that have a key."""
         await self._async_load_static()
+        if self._mqtt_enabled:
+            await self._async_load_receiver()
 
         if self._mqtt_enabled and "mqtt" not in self.hass.config.components:
             LOGGER.warning(
@@ -1113,11 +1136,60 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         relevant = False
         for obj in iter_json_objects(msg.payload):
             self._mqtt_messages_total += 1
+            if not msg.retain:
+                self._count_received(obj, now)
             if self._ingest(self._local, obj, now):
                 relevant = True
         self._mqtt_last_message = now
         if relevant:
             self._schedule_push()
+
+    @callback
+    def _count_received(self, obj: dict[str, Any], now: float) -> None:
+        """Add one message of the local receiver to its statistics."""
+        normalized = normalize_local_message(obj)
+        if normalized is None:
+            return
+        mmsi, fields = normalized
+        today = dt_util.now().date()
+        ship = is_ship_mmsi(mmsi)
+        self._receiver.add_message(today, mmsi if ship else None)
+        self._schedule_receiver_save()
+        if not ship:
+            return
+        name = fields.get("shipname")
+        if name:
+            self._receiver.add_name(mmsi, name)
+        # A repeated message comes from the repeater, not from the ship
+        if "lat" not in fields or "lon" not in fields or (_to_int(obj.get("repeat")) or 0) > 0:
+            return
+        lat, lon = fields["lat"], fields["lon"]
+        home = self._home()
+        previous_home = self._receiver.home
+        if previous_home != home:
+            self._receiver.set_home(
+                *home, haversine_km(*previous_home, *home) if previous_home else None
+            )
+        last = self._receiver.last_position(mmsi)
+        self._receiver.add_position(
+            today,
+            now,
+            mmsi,
+            name or self._known_name(mmsi),
+            km=haversine_km(*home, lat, lon),
+            bearing_deg=initial_bearing_deg(*home, lat, lon),
+            moved_km=haversine_km(last[1], last[2], lat, lon) if last else None,
+            elapsed=now - last[0] if last else None,
+        )
+        self._receiver.remember_position(mmsi, now, lat, lon)
+
+    def _known_name(self, mmsi: int) -> str | None:
+        """Name of a ship from the caches."""
+        for cache in (self._local, self._others, self._static, *self._stream_caches.values()):
+            name = cache.get(mmsi, {}).get("shipname")
+            if name:
+                return str(name)
+        return None
 
     @callback
     def _ingest(
@@ -1331,6 +1403,39 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
             await self._store.async_save(self._static_data_to_save())
         except Exception as err:  # noqa: BLE001 - never block unload
             LOGGER.warning("Could not save static vessel cache: %s", err)
+
+    async def _async_load_receiver(self) -> None:
+        """Restore the receiver statistics."""
+        try:
+            stored = await self._receiver_store.async_load()
+        except Exception as err:  # noqa: BLE001 - a broken file must not block the start
+            LOGGER.warning("Could not load the receiver statistics, starting empty: %s", err)
+            return
+        self._receiver.load(stored, dt_util.now().date())
+
+    def _schedule_receiver_save(self) -> None:
+        """Write the receiver statistics with a delay (see _schedule_save)."""
+        if self._receiver_save_pending:
+            return
+        self._receiver_save_pending = True
+        self._receiver_store.async_delay_save(
+            self._receiver_data_to_save, RECEIVER_SAVE_DELAY_SECONDS
+        )
+
+    async def async_flush_receiver(self) -> None:
+        """Write the receiver statistics immediately (used on unload / reload)."""
+        if not self._mqtt_enabled:
+            return
+        try:
+            await self._receiver_store.async_save(self._receiver_data_to_save())
+        except Exception as err:  # noqa: BLE001 - never block unload
+            LOGGER.warning("Could not save the receiver statistics: %s", err)
+
+    @callback
+    def _receiver_data_to_save(self) -> dict[str, Any]:
+        """Serializable receiver statistics."""
+        self._receiver_save_pending = False
+        return self._receiver.as_dict()
 
     @callback
     def _static_data_to_save(self) -> dict[str, Any]:
@@ -1893,6 +1998,8 @@ class AisTankerCoordinator(DataUpdateCoordinator[AisTankerData]):
         """Merge all sources into a sorted snapshot."""
         now = time.time()
         self._purge_stale(now)
+        # New day: the counters of today start at zero, also without reception
+        self._receiver.roll(dt_util.now().date())
 
         home_lat: float | None = self.hass.config.latitude
         home_lon: float | None = self.hass.config.longitude
