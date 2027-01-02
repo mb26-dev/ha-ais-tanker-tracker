@@ -380,8 +380,8 @@ function trcShipSvg(v, size, selected) {
     : "";
   const vector = moving
     ? `<g transform="rotate(${vecRot.toFixed(1)})">
-         <line class="vector" x1="0" y1="-31" x2="0" y2="${(-31 - vecLen).toFixed(1)}" stroke="${style.main}" />
-         <circle cx="0" cy="${(-31 - vecLen).toFixed(1)}" r="1.3" fill="${style.main}" />
+         <line class="vector" x1="0" y1="-29.5" x2="0" y2="${(-29.5 - vecLen).toFixed(1)}" stroke="${style.main}" />
+         <circle cx="0" cy="${(-29.5 - vecLen).toFixed(1)}" r="1.3" fill="${style.main}" />
        </g>`
     : "";
   return `
@@ -389,11 +389,11 @@ function trcShipSvg(v, size, selected) {
       <g transform="rotate(${rot.toFixed(1)})">
         ${wake}
         ${vector}
-        <circle class="load-ring-bg" cx="0" cy="0" r="28" fill="${style.main}" fill-opacity="0.16" stroke="#07111c" stroke-opacity="0.8" stroke-width="${(ring * 1.7).toFixed(2)}" />
-        <circle class="load-ring" cx="0" cy="0" r="28" fill="none" stroke="${style.main}" stroke-width="${ring.toFixed(2)}" />
+        <circle class="load-ring-bg" cx="0" cy="0" r="26.5" fill="${style.main}" fill-opacity="0.16" stroke="#07111c" stroke-opacity="0.8" stroke-width="${(ring * 1.7).toFixed(2)}" />
+        <circle class="load-ring" cx="0" cy="0" r="26.5" fill="none" stroke="${style.main}" stroke-width="${ring.toFixed(2)}" />
         <image href="${TRC_ICONS.tanker}" x="-25.5" y="-25.5" width="51" height="51" />
       </g>
-      ${selected ? '<circle class="sel-ring" cx="0" cy="0" r="35" />' : ""}
+      ${selected ? '<circle class="sel-ring" cx="0" cy="0" r="33" />' : ""}
     </svg>`;
 }
 
@@ -1540,7 +1540,7 @@ class TankerRadarCard extends HTMLElement {
     const hull = Math.max(22, Math.min(54, 16 + len / 8));
     const z = this._map ? this._map.getZoom() : 9;
     const scale = z >= 11 ? 1.15 : z >= 8 ? 1 : z >= 6 ? 0.82 : 0.66;
-    return Math.round((hull * scale) / 0.48);
+    return Math.round((hull * scale) / 0.56);
   }
 
   _renderMarkers(force) {
